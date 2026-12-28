@@ -11,6 +11,7 @@
   <img alt="Platform" src="https://img.shields.io/badge/platform-iOS%2014%E2%80%9317.6-111111?style=for-the-badge" />
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-GPLv3-blue?style=for-the-badge" /></a>
   <img alt="Language" src="https://img.shields.io/badge/language-Objective--C%20%26%20Logos-2b2b2b?style=for-the-badge" />
+  <a href="https://crowdin.com/project/tsumugi"><img src="https://img.shields.io/badge/translate_on-Crowdin-2E3340?style=for-the-badge&amp;logo=crowdin" alt="Translate on Crowdin" /></a>
 </p>
 
 ## About
@@ -56,7 +57,12 @@ Keeping the JIT off lowers the risk but doesn't remove it. The rest of this WebK
 
 ## Localization and open source
 
-Tsumugi includes English.
+Tsumugi includes English. You can help translate it into your language on [Crowdin](https://crowdin.com/project/tsumugi). You don't need to know how to code, and translations come with Tsumugi's next update. If your language isn't listed, [open an issue](https://github.com/waruhachi/Tsumugi/issues) and it'll be added.
+
+Thanks to everyone who translates Tsumugi:
+
+<!-- CROWDIN-CONTRIBUTORS-START -->
+<!-- CROWDIN-CONTRIBUTORS-END -->
 
 Tsumugi's own code is open source under the [GNU GPLv3 license](LICENSE). The packages also hold Apple's libraries, which that license doesn't cover. [Third-party software](docs/third-party.md) lists them.
 
