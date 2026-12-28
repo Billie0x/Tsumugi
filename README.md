@@ -62,6 +62,9 @@ Tsumugi includes English. You can help translate it into your language on [Crowd
 Thanks to everyone who translates Tsumugi:
 
 <!-- CROWDIN-CONTRIBUTORS-START -->
+<table>
+  <tbody></tbody>
+</table>
 <!-- CROWDIN-CONTRIBUTORS-END -->
 
 Tsumugi's own code is open source under the [GNU GPLv3 license](LICENSE). The packages also hold Apple's libraries, which that license doesn't cover. [Third-party software](docs/third-party.md) lists them.
