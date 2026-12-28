@@ -52,6 +52,10 @@ static NSString *TsumugiTestPage(void) {
 - (void)_frames:(void (^)(id mainFrame))completion;
 @end
 
+@interface WKWebView (TsumugiTestItems)
+- (NSArray *)_dataDetectionResults;
+@end
+
 @interface NSObject (TsumugiTestFrames)
 - (NSArray *)childFrames;
 - (id)_handle;
@@ -71,6 +75,7 @@ static NSString *TsumugiTestPage(void) {
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
 	WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
+	configuration.dataDetectorTypes = WKDataDetectorTypeAll;
 	[configuration.userContentController addScriptMessageHandler:self name:@"report"];
 	NSString *watch = @"addEventListener('error', e => webkit.messageHandlers.report.postMessage('error: ' + e.message + ' ' + e.filename + ':' + e.lineno));"
 					   "addEventListener('unhandledrejection', e => webkit.messageHandlers.report.postMessage('rejection: ' + e.reason));"
@@ -96,11 +101,6 @@ static NSString *TsumugiTestPage(void) {
 	[self record:[NSString stringWithFormat:@"parent from %s, %@, category %@", class_getImageName([self.webView superclass]), [(TsumugiTestView *)self.webView note], [self.webView tsumugiCategoryMethod]]];
 	[self record:[NSString stringWithFormat:@"by name %d %d, kind %d", NSClassFromString(@"WKWebView") == WKWebView.class, objc_getClass("WKWebView") == WKWebView.class, [self.webView isKindOfClass:WKWebView.class]]];
 	[self.webView loadHTMLString:TsumugiTestPage() baseURL:[NSURL URLWithString:@"https://example.com/"]];
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-		[self record:[NSString stringWithFormat:@"loading %d progress %.2f", self.webView.loading, self.webView.estimatedProgress]];
-		[self.webView _frames:^(id mainFrame) { [self checkFrame:mainFrame]; }];
-		[self openNext];
-	});
 	return YES;
 }
 
@@ -167,9 +167,22 @@ static NSString *TsumugiTestPage(void) {
 	[self record:@"committed"];
 }
 
+// The page turns phone numbers and dates into links a moment after it has finished, and with the JIT off that takes a while.
+- (void)checkItems {
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+		[self record:[NSString stringWithFormat:@"loading %d progress %.2f", self.webView.loading, self.webView.estimatedProgress]];
+		[self record:[NSString stringWithFormat:@"items passed to the app: %@", [[[self.webView _dataDetectionResults] valueForKey:@"type"] componentsJoinedByString:@", "]]];
+		[self.webView _frames:^(id mainFrame) { [self checkFrame:mainFrame]; }];
+		[self openNext];
+	});
+}
+
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
 	[self record:@"finished"];
 	[self record:[NSString stringWithFormat:@"web process %@", [webView valueForKey:@"_webProcessIdentifier"]]];
+
+	static dispatch_once_t first;
+	dispatch_once(&first, ^{ [self checkItems]; });
 }
 
 - (void)_webView:(WKWebView *)webView navigationDidFinishDocumentLoad:(WKNavigation *)navigation {

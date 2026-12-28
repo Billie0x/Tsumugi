@@ -108,6 +108,7 @@
   "_cced25519_sign": "_TsumugiSignEd25519",
   "_cccurve25519_make_key_pair": "_TsumugiMakeCurve25519KeyPair",
   "_OBJC_CLASS_$_ASDInstallWebAttributionService": "_OBJC_CLASS_$_TsumugiInstallAttributionService",
+  "_OBJC_CLASS_$_NSKeyedUnarchiver": "_OBJC_CLASS_$_TsumugiUnarchiver",
   "_OBJC_CLASS_$__UINonHostingVisibilityPropagationView": "_OBJC_CLASS_$_TsumugiVisibilityPropagationView",
   "_dyld_program_sdk_at_least": "_TsumugiProgramSDKAtLeast",
   "_dispatch_data_create": "_TsumugiDispatchData",

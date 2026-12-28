@@ -4,6 +4,7 @@
 #import <Foundation/Foundation.h>
 #import <dlfcn.h>
 
+#import "TsumugiDataDetection.h"
 #import "TsumugiMedia.h"
 #import "TsumugiReplacements.h"
 

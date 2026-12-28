@@ -1,5 +1,5 @@
 <!doctype html><meta name="viewport" content="width=device-width"><body id="main" style="font:16px -apple-system;padding:60px 20px">
-<h1>Tsumugi test</h1><p><input id="field" placeholder="Type here" oninput="say('typed', value)"> <button onclick="say('button', 'tapped')">Press me</button></p><pre id="out"></pre><script>
+<h1>Tsumugi test</h1><p><input id="field" placeholder="Type here" oninput="say('typed', value)"> <button onclick="say('button', 'tapped')">Press me</button></p><div id="items"><p>Call 1-800-275-2273 today.</p><p>Or +1 (212) 336-1440 on Monday at 5 pm.</p><p>One Apple Park Way, Cupertino, CA 95014</p><p>Mail someone@example.com, see www.example.com</p></div><pre id="out"></pre><script>
 function say(name, value) { out.textContent += name + ": " + value + "\n"; const line = name + ": " + value; window.webkit?.messageHandlers?.report ? webkit.messageHandlers.report.postMessage(line) : fetch("/report", { method: "POST", body: line }); }
 function check(name, code) { try { say(name, (0, eval)(code)); } catch (error) { say(name, error); } }
 </script><script>
@@ -24,3 +24,7 @@ for (let i = 0; i < 3e8; i++) sum = (sum + i * 7) | 0;
 say("300M loop ms", Math.round(performance.now() - start));
 </script>
 <iframe hidden srcdoc="<body id=outer><iframe srcdoc='<body id=inner>'></iframe>"></iframe>
+<script>
+// An app that asks for it gets phone numbers, dates and the like as links. The positions of the later ones only come out right if WebKit and iOS agree on how to count.
+addEventListener("load", () => setTimeout(() => say("items turned into links", [...items.querySelectorAll("a")].map(link => `${link.getAttribute("x-apple-data-detectors-type")}=${link.textContent}`).join(" | ") || "none"), 2500));
+</script>

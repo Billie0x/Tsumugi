@@ -54,7 +54,8 @@ static void *TsumugiStandIn(const char *name) {
 // Before iOS 16, WebKit stops the app when one of the stand-ins is missing. A constant is found by the address of its variable.
 void *TsumugiFindSymbol(void *image, const char *name) {
 	void *symbol = dlsym(image, name);
-	if (symbol) return TsumugiFrameFunction(name) ?: symbol;
+	if (symbol) return TsumugiFrameFunction(name) ?: TsumugiDetectionFunction(name, symbol) ?
+																							: symbol;
 	if (!name) return NULL;
 	if (@available(iOS 16, *)) return NULL;
 
