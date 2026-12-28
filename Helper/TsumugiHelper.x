@@ -68,6 +68,12 @@ static int TsumugiServiceMain(int argc, const char **argv) {
 
 	// The function is 4 to 12 bytes long, too short to hook, so the helper's own import is changed instead.
 	const TsumugiHeader *executable = TsumugiExecutable();
-	__unused BOOL rebound = executable && TsumugiRebind(executable, "_WKXPCServiceMain", (void *)TsumugiServiceMain);
-	TsumugiHelperReport([NSString stringWithFormat:@"loaded, rebound %d", rebound]);
+	BOOL switched = executable && TsumugiRebind(executable, "_WKXPCServiceMain", (void *)TsumugiServiceMain);
+	TsumugiHelperReport([NSString stringWithFormat:@"loaded, rebound %d", switched]);
+	if (switched) return;
+
+	// Only apps make a context, so in these processes nothing uses the longer function.
+	void *system = dlopen(TSUMUGI_WEBKIT.fileSystemRepresentation, RTLD_NOW | RTLD_NOLOAD);
+	switched = system && TsumugiHookShortFunction(dlsym(system, "WKXPCServiceMain"), dlsym(system, "WKContextCreateWithConfiguration"), (void *)TsumugiServiceMain, NULL);
+	TsumugiHelperReport([NSString stringWithFormat:@"hooked %d", switched]);
 }

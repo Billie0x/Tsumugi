@@ -6,20 +6,21 @@ void *TsumugiStrip(void *pointer) {
 
 // Libraries in the shared cache share pages. An untouched page looks read-only from outside the cache's own map, so the
 // nested entry is the one to ask, and a page made writable stays that way for the next library that loads.
-void TsumugiWrite(void **slot, void *value) {
+BOOL TsumugiWrite(void **slot, void *value) {
 	vm_address_t address = (vm_address_t)slot;
 	vm_size_t size = 0;
 	natural_t depth = 64;
 	vm_region_submap_info_data_64_t info = {0};
 	mach_msg_type_number_t count = VM_REGION_SUBMAP_INFO_COUNT_64;
-	if (vm_region_recurse_64(mach_task_self(), &address, &size, &depth, (vm_region_recurse_info_t)&info, &count)) return;
+	if (vm_region_recurse_64(mach_task_self(), &address, &size, &depth, (vm_region_recurse_info_t)&info, &count)) return NO;
 
 	if (!(info.protection & VM_PROT_WRITE)) {
 		vm_address_t page = trunc_page((vm_address_t)slot);
-		if (vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY)) return;
+		if (vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY)) return NO;
 	}
 
 	*slot = value;
+	return YES;
 }
 
 const TsumugiHeader *TsumugiFindImage(const char *path) {
@@ -102,7 +103,8 @@ static BOOL TsumugiRebindSection(const struct section_64 *section, uintptr_t sli
 		if (number & (INDIRECT_SYMBOL_ABS | INDIRECT_SYMBOL_LOCAL) || strcmp(names + symbols[number].n_un.n_strx, symbol)) continue;
 
 		void *value = authenticated ? ptrauth_sign_unauthenticated(replacement, ptrauth_key_function_pointer, &slots[index]) : replacement;
-		TsumugiWrite(&slots[index], value);
+		if (!TsumugiWrite(&slots[index], value)) return NO;
+
 		found = YES;
 	}
 
