@@ -2,7 +2,7 @@
 
 %group TsumugiFullScreen
 
-// This WebKit leaves a full-screen video to a view that only iOS 17.4 and later have, so it would stay black. The view around that one can show it too, and did so in earlier versions.
+// This WebKit leaves a full-screen video, and on iOS 17 every video, to a view that only iOS 17.4 and later have, so its place would stay empty. The view around that one can show it too, and did so in earlier versions.
 %hookf(void, TsumugiCreateLayerHostView, void **result, void *manager, uint64_t element, uint32_t layer, const void *size, float scale) {
 	%orig;
 	[(__bridge WKLayerHostView *)*result setContextID:layer];

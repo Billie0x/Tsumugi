@@ -25,7 +25,6 @@
   "_OBJC_CLASS_$_UITextSearchingFindSession": "_OBJC_CLASS_$_TsumugiMissingClass",
   "_OBJC_CLASS_$_UITextSelectionRectCustomHandleInfo": "_OBJC_CLASS_$_TsumugiMissingClass",
   "_FPFontCreateFontsFromData": "_TsumugiFontsFromData",
-  "_objc_getClass": "_TsumugiFindClass",
   "_objc_lookUpClass": "_TsumugiLookUpClass",
   "_CFBundleCopyLocalizedString": "_TsumugiLocalizedString"
  },

@@ -32,27 +32,36 @@
 
 // iOS 14 and 15 have some of these, but not all the methods WebKit calls, and iOS 15 ends the app when WebKit sends its request.
 static Class TsumugiPasskeyClass(NSString *name) {
+	if (@available(iOS 16, *)) return Nil;
+
 	if ([name isEqualToString:@"ASCPublicKeyCredentialDescriptor"]) return TsumugiPasskeyDescriptor.class;
 
 	NSArray *requests = @[@"ASCCredentialRequestContext", @"ASCPublicKeyCredentialAssertionOptions", @"ASCPublicKeyCredentialCreationOptions", @"ASCWebAuthenticationExtensionsClientInputs"];
 	return [requests containsObject:name] ? TsumugiPasskeyRequest.class : Nil;
 }
 
-// WebKit stops the app when one of these is missing. The stand-ins stay out of the runtime under Apple's names, so apps that look for a class still learn that this iOS lacks it.
-Class TsumugiFindClass(const char *name) {
-	Class class = name ? TsumugiPasskeyClass(@(name)) ?: objc_getClass(name) : Nil;
-	if (class || !name) return class;
+// The app shows a video by its layer's number alone, so these also stand in for the ones that iOS 17.4 and later have.
+static Class TsumugiLayerClass(NSString *name) {
+	NSDictionary<NSString *, Class> *classes = @{
+		@"BELayerHierarchy": TsumugiLayerHierarchy.class,
+		@"BELayerHierarchyHandle": TsumugiLayerHandle.class,
+		@"BELayerHierarchyHostingTransactionCoordinator": TsumugiLayerCoordinator.class,
+	};
 
-	static NSDictionary<NSString *, Class> *replacements;
+	return classes[name];
+}
+
+// WebKit stops the app when one of these is missing, or leaves a video's place empty. The stand-ins stay out of the runtime under Apple's names, so apps that look for a class still learn that this iOS lacks it.
+Class TsumugiFindClass(const char *name) {
+	if (!name) return Nil;
+
+	Class class = TsumugiPasskeyClass(@(name)) ?: TsumugiLayerClass(@(name));
+	if (!class) class = objc_getClass(name);
+	if (class) return class;
+
 	static NSSet<NSString *> *empty;
 	static dispatch_once_t once;
 	dispatch_once(&once, ^{
-		replacements = @{
-			@"BELayerHierarchy": TsumugiLayerHierarchy.class,
-			@"BELayerHierarchyHandle": TsumugiLayerHandle.class,
-			@"BELayerHierarchyHostingTransactionCoordinator": TsumugiLayerCoordinator.class,
-			@"PKShippingMethods": TsumugiShippingMethods.class,
-		};
 		empty = [NSSet setWithArray:@[
 			@"ASVInlinePreview",
 			@"NSPresentationIntent",
@@ -82,8 +91,9 @@ Class TsumugiFindClass(const char *name) {
 		return objc_getClass(name);
 	}
 
-	return replacements[@(name)] ?: [empty containsObject:@(name)] ? TsumugiMissingClass.class
-																   : nil;
+	if (!strcmp(name, "PKShippingMethods")) return TsumugiShippingMethods.class;
+
+	return [empty containsObject:@(name)] ? TsumugiMissingClass.class : Nil;
 }
 
 // objc_lookUpClass is too short to hook on iOS 14 and would find iOS's own WebKit classes.
