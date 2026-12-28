@@ -553,7 +553,7 @@ index a57e313787a6..56816d1dce1f 100644
      void resetQuotaForTesting(CompletionHandler<void()>&&);
      void resetQuotaUpdatedBasedOnUsageForTesting(WebCore::ClientOrigin&&);
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index e7d6524f037c..55dc521c61e1 100644
+index e7d6524f037c..d66d135e2e01 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -1723,27 +1723,22 @@ WebProcessProxy& WebPageProxy::ensureRunningProcess()
@@ -570,17 +570,17 @@ index e7d6524f037c..55dc521c61e1 100644
 -
 -    if (!hasRunningProcess())
 -        launchProcess(RegistrableDomain { request.url() }, ProcessLaunchReason::InitialProcess);
+-
+-    Ref navigation = m_navigationState->createLoadRequestNavigation(process().coreProcessIdentifier(), ResourceRequest(request), m_backForwardList->protectedCurrentItem());
 +    static NeverDestroyed<HashSet<WebPageProxyIdentifier>> pages;
 +    return pages;
 +}
  
--    Ref navigation = m_navigationState->createLoadRequestNavigation(process().coreProcessIdentifier(), ResourceRequest(request), m_backForwardList->protectedCurrentItem());
+-    if (shouldForceForegroundPriorityForClientNavigation())
+-        navigation->setClientNavigationActivity(process().throttler().foregroundActivity("Client navigation"_s));
 +// Apple's own version of the next function.
 +RefPtr<API::Navigation> originalLoadRequest(WebPageProxy&, ResourceRequest&&, ShouldOpenExternalURLsPolicy, API::Object*) asm("__TsumugiOriginal__ZN6WebKit12WebPageProxy11loadRequestEON7WebCore15ResourceRequestENS1_28ShouldOpenExternalURLsPolicyEPN3API6ObjectE");
  
--    if (shouldForceForegroundPriorityForClientNavigation())
--        navigation->setClientNavigationActivity(process().throttler().foregroundActivity("Client navigation"_s));
--
 -#if PLATFORM(COCOA)
 -    setLastNavigationWasAppInitiated(request);
 -#endif
@@ -596,66 +596,6 @@ index e7d6524f037c..55dc521c61e1 100644
  }
  
  RefPtr<API::Navigation> WebPageProxy::loadRequest(ResourceRequest&& request)
-@@ -4339,50 +4334,20 @@ void WebPageProxy::receivedNavigationPolicyDecision(WebProcessProxy& processNavi
-     process().processPool().processForNavigation(*this, frame, *navigation, processNavigatingFrom, sourceURL, processSwapRequestedByClient, lockdownMode, frameInfo, WTFMove(websiteDataStore), WTFMove(continueWithProcessForNavigation));
- }
- 
-+// Apple's own version of the next function.
-+// PolicyDecisionSender and WillContinueLoadInNewProcess are private to the class, and the last argument is passed by address, so Apple's version can get the one we were given.
-+void originalReceivedPolicyDecision(WebPageProxy&, PolicyAction, API::Navigation*, RefPtr<API::WebsitePolicies>&&, std::variant<Ref<API::NavigationResponse>, Ref<API::NavigationAction>>&&, void*, bool, std::optional<SandboxExtension::Handle>*) asm("__TsumugiOriginal__ZN6WebKit12WebPageProxy22receivedPolicyDecisionEN7WebCore12PolicyActionEPN3API10NavigationEON3WTF6RefPtrINS3_15WebsitePoliciesENS6_12RawPtrTraitsIS8_EENS6_21DefaultRefDerefTraitsIS8_EEEEONSt3__17variantIJNS6_3RefINS3_18NavigationResponseENS9_ISI_EEEENSH_INS3_16NavigationActionENS9_ISL_EEEEEEEONSH_INS0_20PolicyDecisionSenderENS9_ISQ_EEEENS0_28WillContinueLoadInNewProcessENSF_8optionalINS_22SandboxExtensionHandleEEE");
-+
- void WebPageProxy::receivedPolicyDecision(PolicyAction action, API::Navigation* navigation, RefPtr<API::WebsitePolicies>&& websitePolicies, std::variant<Ref<API::NavigationResponse>, Ref<API::NavigationAction>>&& navigationActionOrResponse, Ref<PolicyDecisionSender>&& sender, WillContinueLoadInNewProcess willContinueLoadInNewProcess, std::optional<SandboxExtension::Handle> sandboxExtensionHandle)
- {
--    if (!hasRunningProcess()) {
--        sender->send(PolicyDecision { isNavigatingToAppBoundDomain() });
--        return;
--    }
--
--    auto transaction = internals().pageLoadState.transaction();
--
--    if (action == PolicyAction::Ignore && willContinueLoadInNewProcess == WillContinueLoadInNewProcess::No && navigation && navigation->navigationID() == internals().pageLoadState.pendingAPIRequest().navigationID)
--        internals().pageLoadState.clearPendingAPIRequest(transaction);
--
--    std::optional<DownloadID> downloadID;
-     if (action == PolicyAction::Download) {
--        // Create a download proxy.
--        auto download = m_process->processPool().createDownloadProxy(m_websiteDataStore, internals().decidePolicyForResponseRequest, this, navigation ? navigation->originatingFrameInfo() : FrameInfoData { });
--        download->setDidStartCallback([this, weakThis = WeakPtr { *this }, navigationActionOrResponse = WTFMove(navigationActionOrResponse)] (auto* downloadProxy) {
--            RefPtr protectedThis = weakThis.get();
--            if (!protectedThis || !downloadProxy)
--                return;
--            WTF::switchOn(navigationActionOrResponse,
--                [&] (const Ref<API::NavigationResponse>& response) {
--                    if (!response->downloadAttribute().isNull())
--                        downloadProxy->setSuggestedFilename(response->downloadAttribute());
--                    m_navigationClient->navigationResponseDidBecomeDownload(*this, response.get(), *downloadProxy);
--                }, [&] (const Ref<API::NavigationAction>& action) {
--                    m_navigationClient->navigationActionDidBecomeDownload(*this, action.get(), *downloadProxy);
--                }
--            );
--        });
--        if (navigation) {
--            download->setWasUserInitiated(navigation->wasUserInitiated());
--            download->setRedirectChain(navigation->takeRedirectChain());
--        }
--
--        downloadID = download->downloadID();
--        internals().decidePolicyForResponseRequest = { };
-+        auto* response = std::get_if<Ref<API::NavigationResponse>>(&navigationActionOrResponse);
-+        bool isFromAPI = navigation && navigation->navigationID() == internals().pageLoadState.pendingAPIRequest().navigationID;
-+        if (response && (*response)->request().url().protocolIsData() && !isFromAPI)
-+            action = PolicyAction::Ignore;
-     }
--    
--    std::optional<WebsitePoliciesData> websitePoliciesData;
--    if (websitePolicies)
--        websitePoliciesData = websitePolicies->data();
- 
--    sender->send(PolicyDecision { isNavigatingToAppBoundDomain(), action, navigation ? navigation->navigationID() : 0, downloadID, WTFMove(websitePoliciesData), WTFMove(sandboxExtensionHandle) });
-+    originalReceivedPolicyDecision(*this, action, navigation, WTFMove(websitePolicies), WTFMove(navigationActionOrResponse), &sender, willContinueLoadInNewProcess == WillContinueLoadInNewProcess::Yes, &sandboxExtensionHandle);
- }
- 
- void WebPageProxy::commitProvisionalPage(FrameIdentifier frameID, FrameInfoData&& frameInfo, ResourceRequest&& request, uint64_t navigationID, const String& mimeType, bool frameHasCustomContentProvider, WebCore::FrameLoadType frameLoadType, const WebCore::CertificateInfo& certificateInfo, bool usedLegacyTLS, bool privateRelayed, bool containsPluginDocument, WebCore::HasInsecureContent hasInsecureContent, WebCore::MouseEventPolicy mouseEventPolicy, const UserData& userData)
 diff --git a/Source/WebKit/UIProcess/WebProcessPool.cpp b/Source/WebKit/UIProcess/WebProcessPool.cpp
 index 49232e0c176d..8e0d923a5c38 100644
 --- a/Source/WebKit/UIProcess/WebProcessPool.cpp

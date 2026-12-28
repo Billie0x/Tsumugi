@@ -68,6 +68,21 @@ index 9e9f04935816..e123c92fc7b8 100644
  }
  
  void ClipboardItemBindingsDataSource::collectDataForWriting(Clipboard& destination, CompletionHandler<void(std::optional<PasteboardCustomData>)>&& completion)
+diff --git a/Source/WebCore/Modules/encryptedmedia/legacy/WebKitMediaKeys.cpp b/Source/WebCore/Modules/encryptedmedia/legacy/WebKitMediaKeys.cpp
+index f2e765f2d5e0..6e93950ca210 100644
+--- a/Source/WebCore/Modules/encryptedmedia/legacy/WebKitMediaKeys.cpp
++++ b/Source/WebCore/Modules/encryptedmedia/legacy/WebKitMediaKeys.cpp
+@@ -114,6 +114,10 @@ bool WebKitMediaKeys::isTypeSupported(const String& keySystem, const String& mim
+     if (keySystem.isEmpty() || !LegacyCDM::supportsKeySystem(keySystem))
+         return false;
+ 
++    // Spotify plays music videos only after a yes to this question, although it doesn't play this type.
++    if (keySystem == "com.apple.fps.1_0"_s && mimeType.startsWithIgnoringASCIICase("video/mp2t"_s))
++        return true;
++
+     // 2. If type is null or an empty string, return true and abort these steps.
+     if (mimeType.isEmpty())
+         return true;
 diff --git a/Source/WebCore/Modules/entriesapi/DOMFileSystem.cpp b/Source/WebCore/Modules/entriesapi/DOMFileSystem.cpp
 index e86b3dcc356c..065c0d64be3a 100644
 --- a/Source/WebCore/Modules/entriesapi/DOMFileSystem.cpp
@@ -347,6 +362,135 @@ index f49213bf0301..01bbaad723ef 100644
  }
  
  CachedResourceHandle<CachedScript> CachedScriptFetcher::requestScriptWithCache(Document& document, const URL& sourceURL, const String& crossOriginMode, String&& integrity, std::optional<ResourceLoadPriority> resourceLoadPriority) const
+diff --git a/Source/WebCore/bindings/js/ScriptController.cpp b/Source/WebCore/bindings/js/ScriptController.cpp
+index a710532d6c85..a790208978de 100644
+--- a/Source/WebCore/bindings/js/ScriptController.cpp
++++ b/Source/WebCore/bindings/js/ScriptController.cpp
+@@ -38,6 +38,7 @@
+ #include "JSExecState.h"
+ #include "JSLocalDOMWindow.h"
+ #include "LoadableModuleScript.h"
++#include "LocalDOMWindow.h"
+ #include "LocalFrame.h"
+ #include "LocalFrameLoaderClient.h"
+ #include "Logging.h"
+@@ -74,6 +75,7 @@
+ #include <JavaScriptCore/SyntheticModuleRecord.h>
+ #include <JavaScriptCore/WeakGCMapInlines.h>
+ #include <JavaScriptCore/WebAssemblyModuleRecord.h>
++#include <wtf/NeverDestroyed.h>
+ #include <wtf/SetForScope.h>
+ #include <wtf/SharedTask.h>
+ #include <wtf/Threading.h>
+@@ -591,6 +593,84 @@ JSC::JSValue ScriptController::executeScriptInWorldIgnoringException(DOMWrapperW
+     return result ? result.value() : JSC::JSValue { };
+ }
+ 
++// A script that the app runs counts as a tap until its gesture token is gone. Tokens can live on in timers and end in any order.
++struct ForcedActivation {
++    const UserGestureToken* token;
++    WeakPtr<LocalDOMWindow, WeakPtrImplWithEventTargetData> window;
++    MonotonicTime granted;
++    MonotonicTime previous;
++};
++
++static Vector<ForcedActivation>& forcedActivations()
++{
++    static NeverDestroyed<Vector<ForcedActivation>> activations;
++    return activations;
++}
++
++static Vector<ForcedActivation> activationsBeforeForcedGesture(LocalFrame& anyFrame)
++{
++    Vector<ForcedActivation> activations;
++    for (RefPtr<Frame> frame = &anyFrame.tree().top(); frame; frame = frame->tree().traverseNext()) {
++        RefPtr localFrame = dynamicDowncast<LocalFrame>(frame.get());
++        RefPtr window = localFrame ? localFrame->window() : nullptr;
++        if (!window)
++            continue;
++
++        // Positive infinity means never activated. The script makes the activation sticky, so only the transient part ends.
++        auto previous = window->lastActivationTimestamp();
++        if (previous.isInfinity())
++            previous = -MonotonicTime::infinity();
++
++        activations.append({ nullptr, *window, { }, previous });
++    }
++
++    return activations;
++}
++
++static void revokeForcedActivations(const UserGestureToken& token)
++{
++    auto& activations = forcedActivations();
++    for (size_t i = 0; i < activations.size();) {
++        if (activations[i].token != &token) {
++            ++i;
++            continue;
++        }
++
++        auto activation = activations[i];
++        activations.remove(i);
++
++        RefPtr window = activation.window.get();
++        if (!window)
++            continue;
++
++        for (auto& other : activations) {
++            if (other.window.get() == window && other.previous == activation.granted)
++                other.previous = activation.previous;
++        }
++
++        // After a real tap, or when the script used the activation, there is nothing to take back.
++        if (window->lastActivationTimestamp() == activation.granted)
++            window->setLastActivationTimestamp(activation.previous);
++    }
++}
++
++static void trackForcedActivations(UserGestureToken& token, Vector<ForcedActivation>&& activations)
++{
++    for (auto& activation : activations) {
++        RefPtr window = activation.window.get();
++        if (!window || window->lastActivationTimestamp() != token.startTime())
++            continue;
++
++        activation.token = &token;
++        activation.granted = token.startTime();
++        forcedActivations().append(WTFMove(activation));
++    }
++
++    token.addDestructionObserver([](UserGestureToken& token) {
++        revokeForcedActivations(token);
++    });
++}
++
+ ValueOrException ScriptController::executeScriptInWorld(DOMWrapperWorld& world, RunJavaScriptParameters&& parameters)
+ {
+ #if ENABLE(APP_BOUND_DOMAINS)
+@@ -603,16 +683,15 @@ ValueOrException ScriptController::executeScriptInWorld(DOMWrapperWorld& world,
+     m_frame.loader().client().notifyPageOfAppBoundBehavior();
+ #endif
+ 
++    bool activationEndsWithGesture = parameters.forceUserGesture == ForceUserGesture::Yes && parameters.removeTransientActivation == RemoveTransientActivation::Yes;
++    Vector<ForcedActivation> activations;
++    if (activationEndsWithGesture)
++        activations = activationsBeforeForcedGesture(m_frame);
++
+     UserGestureIndicator gestureIndicator(parameters.forceUserGesture == ForceUserGesture::Yes ? std::optional<IsProcessingUserGesture>(IsProcessingUserGesture::Yes) : std::nullopt, m_frame.document(), UserGestureType::ActivationTriggering, UserGestureIndicator::ProcessInteractionStyle::Never);
+ 
+-    if (parameters.forceUserGesture == ForceUserGesture::Yes && UserGestureIndicator::currentUserGesture() && parameters.removeTransientActivation == RemoveTransientActivation::Yes) {
+-        UserGestureIndicator::currentUserGesture()->addDestructionObserver([](UserGestureToken& token) {
+-            token.forEachImpactedDocument([](Document& document) {
+-                if (auto* window = document.domWindow())
+-                    window->consumeTransientActivation();
+-            });
+-        });
+-    }
++    if (RefPtr token = activationEndsWithGesture ? UserGestureIndicator::currentUserGesture() : nullptr)
++        trackForcedActivations(*token, WTFMove(activations));
+ 
+     if (!canExecuteScripts(ReasonForCallingCanExecuteScripts::AboutToExecuteScript) || isPaused())
+         return makeUnexpected(ExceptionDetails { "Cannot execute JavaScript in this document"_s });
 diff --git a/Source/WebCore/bindings/js/SerializedScriptValue.cpp b/Source/WebCore/bindings/js/SerializedScriptValue.cpp
 index 2d80f371bedf..aef086f1cfe8 100644
 --- a/Source/WebCore/bindings/js/SerializedScriptValue.cpp
@@ -1264,23 +1408,6 @@ index a364d2acb4ea..fa7cf963733d 100644
 +    auto* state = scriptExecutionContext->globalObject();
      auto injectedScript = m_injectedScriptManager.injectedScriptFor(state);
      ASSERT(!injectedScript.hasNoValue());
- 
-diff --git a/Source/WebCore/loader/DocumentLoader.cpp b/Source/WebCore/loader/DocumentLoader.cpp
-index e533829494b8..7d1ed417311b 100644
---- a/Source/WebCore/loader/DocumentLoader.cpp
-+++ b/Source/WebCore/loader/DocumentLoader.cpp
-@@ -1148,6 +1148,12 @@ void DocumentLoader::continueAfterContentPolicy(PolicyAction policy)
-             return;
-         }
- 
-+        if (disallowDataRequest()) {
-+            frameLoader()->policyChecker().cannotShowMIMEType(m_response);
-+            stopLoadingForPolicyChange();
-+            return;
-+        }
-+
-         if (ResourceLoader* mainResourceLoader = this->mainResourceLoader())
-             InspectorInstrumentation::continueWithPolicyDownload(*m_frame, mainResourceLoader->identifier(), *this, m_response);
  
 diff --git a/Source/WebCore/loader/DocumentWriter.cpp b/Source/WebCore/loader/DocumentWriter.cpp
 index 207708628c7d..20499e681de3 100644
