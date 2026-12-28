@@ -35,5 +35,7 @@ Websites are told they are on iOS 17.7.2 with Safari 17.8.1. A few things that S
 
 ## iOS 17
 
+- Tsumugi has only run in Apple's simulator with iOS 17.0.1 there, not on a real device or a later iOS 17.
+- Some jailbreaks can't load tweaks into the part of WebKit that draws pages. Tsumugi then stays off, and Settings > Tsumugi says so under Enable.
 - Nobody has tried the camera and microphone in web pages yet. They work on iOS 14.8 and 16.
-- A video that goes full screen before any of it has loaded may stay black. Playing it first avoids that.
+- A video that goes full screen before any of it has loaded stays black, as it does with Apple's own WebKit. Playing it first avoids that.

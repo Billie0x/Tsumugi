@@ -7,7 +7,7 @@
 <p align="center">A modern WebKit for older versions of iOS</p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.0.0--rc.3-0a84ff?style=for-the-badge" />
+  <img alt="Version" src="https://img.shields.io/badge/version-1.0.0-0a84ff?style=for-the-badge" />
   <img alt="Platform" src="https://img.shields.io/badge/platform-iOS%2014%E2%80%9317.6-111111?style=for-the-badge" />
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-GPLv3-blue?style=for-the-badge" /></a>
   <img alt="Language" src="https://img.shields.io/badge/language-Objective--C%20%26%20Logos-2b2b2b?style=for-the-badge" />
@@ -35,7 +35,7 @@ It runs on iOS 14.0 through 17.6, on rootful, rootless and roothide jailbreaks. 
 
 ## Compatibility
 
-Tsumugi has run on an iPad (6th generation) with iOS 14.8, an iPhone 13 with iOS 16.3.1 and an iPhone 8 with iOS 16.7.16. Nobody has confirmed iOS 15 or iOS 17 yet.
+Tsumugi has run on an iPad (6th generation) with iOS 14.8, an iPhone 13 with iOS 16.3.1 and an iPhone 8 with iOS 16.7.16. iOS 15.5 and 17.0.1 were only tested in Apple's simulator, which can't show everything a real device does.
 
 On iOS 17, WebKit draws pages in a separate process, and some jailbreaks can't load tweaks there. The package checks this when you install it. If your jailbreak can't, Tsumugi stays off and its settings page says so.
 
@@ -73,6 +73,6 @@ You can read [how Tsumugi works](docs/how-it-works.md) or [build it yourself](do
 
 ## Support development
 
-Tsumugi is free. It will be on [GitHub](https://github.com/waruhachi/Tsumugi/releases) and Havoc when version 1.0.0 is ready.
+Tsumugi is free on [GitHub](https://github.com/waruhachi/Tsumugi/releases).
 
 Tsumugi is not made or endorsed by Apple. WebKit and its logo belong to Apple.
