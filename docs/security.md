@@ -1,12 +1,40 @@
 # Security
 
-Many attacks on phones start in WebKit, so Tsumugi turns some of it off.
+Many attacks on phones start in WebKit, so Tsumugi turns some of it off and fixes known bugs in the rest. This lowers the risk but doesn't remove it.
+
+## What is off
 
 - The JIT is off, and so is WebAssembly. The [README](../README.md#the-jit) explains the choices.
-- WebGL doesn't let a page set the image size behind CVE-2025-14174, which attackers have used.
 - `OffscreenCanvas` is off. WebKit has fixed several memory bugs in it since iOS 17.
-- The libraries come from the last iOS 17 for each chip type: 17.7.12 for the iPhone X and older chips, and 17.7.2 for newer ones, which got no iOS 17 updates after that.
 
-This lowers the risk but doesn't remove it. WebKit has known bugs outside the JIT that iOS 17 never got fixes for.
+## What is fixed
 
-Only root and the Settings app can change Tsumugi's settings, so a web page or another app can't turn the JIT on.
+The libraries come from the last iOS 17 for each chip type: 17.7.12 for the iPhone X and older chips, and 17.7.2 for newer ones, which got no iOS 17 updates after that. Tsumugi adds fixes that Apple made later, for the parts that load, draw and play pages:
+
+- Of the 93 bugs outside the JavaScript engine that Apple fixed after iOS 17.7.2 and that have a public fix, 59 are fixed. 28 aren't in iOS 17.7, and 6 can't be reached there.
+- Newer chips also get nine fixes from iPadOS 17.7.6 to 17.7.9. Attackers have used two of these bugs, CVE-2025-24201 and CVE-2025-6558.
+- CVE-2025-14174 is fixed on every chip. Attackers have used that one too.
+
+[This list](../scripts/fixes/bugs.md) names them all. [scripts/fixes](../scripts/fixes) has the source of every change.
+
+## What is still open
+
+- The JavaScript engine is Apple's own from iOS 17.7, with its known bugs. At least 35 are open, and 11 more on newer chips. With the JIT off, a page can't reach the ones in the JIT, but the engine has others.
+- 52 bugs that Apple has listed for WebKit have no public fix, so they are still open.
+- A page process may still create memory that it can run code from, also with the JIT off.
+
+## Website rules
+
+A rule can turn the JIT on for a website you trust and leave it off for all others. Each page gets a process with the settings of the website in the address bar, and that process keeps them until it ends. A page is never shown in a process that may do more than its website.
+
+- Everything inside a page gets the page's settings. That includes ads, scripts from other companies and other websites in frames.
+- What you don't change in a rule follows the main page.
+- A rule can only turn something on for pages with https. Without it, somebody on the same network could pose as the website. What a rule turns off is off on both.
+- A rule counts for one website, with or without `www.`. Names below it, such as `shop.example.com`, are only included if you switch that on. What a rule turns off is always off there too.
+- Endings that many people share, such as `github.io`, can't have a rule. iOS keeps that list, so an older iOS knows fewer of them.
+
+Rules reduce how many websites can reach the JIT. They don't seal websites off from each other: an attack that takes over one page's process may be able to read or change what another website has stored.
+
+## Who can change the settings
+
+Only root and the Settings app can. A web page or another app can't turn the JIT on.

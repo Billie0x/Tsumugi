@@ -12,10 +12,36 @@ The package holds two sets, `14` for iOS 14 and 15 and `16` for iOS 16 and 17. I
 - An installed app keeps iOS's WebKit until it first uses a WebKit class. The new libraries are loaded then, and the class is switched over.
 - WebKit's page, network and graphics processes follow the app that started them. `TsumugiHelper` loads the matching library there.
 - App extensions, Apple's other apps and the jailbreak's own apps are left alone.
+- An app looks at the Enable switch only when it starts. An app that is open keeps the WebKit it has until you close it.
+
+## Settings and page processes
+
+The settings are one file that only root can change. An app reads it and decides for every page what its scripts may do: which JIT, WebAssembly, WebGL, voice calls and video calls. It passes that on when it starts the page's process. The process checks it against the file, never takes more than the file allows anywhere, and keeps it until it ends.
+
+- A page whose settings differ from those of the process it would get is given a new process, also in the middle of a redirect.
+- When a setting changes, pages on screen load again in a new process. Pages in other tabs do that when you open them.
+- A page that can still reach the window that opened it stays with it, but only if the shared process may do no more than the page.
+- Service workers and shared workers belong to a whole domain, so they get what the strictest page of that domain may do.
+
+Voice and video calls are held back inside the page's process:
+
+- Without voice calls, the page gets no microphone or speech recognition, and nothing decodes or sends sound in a call. Pictures still work.
+- Without video calls, the page gets no camera, and nothing decodes or sends pictures in a call. Sound still works.
+- Without both, pages have no `RTCPeerConnection`.
+
+The page still offers its usual formats, because browsers give up on a whole call when one part of it has none they know. So the other side may send sound or pictures that are then thrown away.
 
 ## What websites are told
 
 WebKit puts the iOS version in the user agent, and Safari adds its own version. Tsumugi reports iOS 17.7.2 and Safari 17.8.1, which is what an iPhone or iPad on iOS 17.7.2 sends. Every device reports the same pair, because iPhones never got the newer 17.7.12 that some of the libraries come from. An app that sets its own user agent keeps it.
+
+The settings show the user agent in three parts: `Mozilla/5.0 (Device) Engine Browser`. You can change each part, or paste a complete user agent into one of the three fields to fill all of them. It has to have the same form, so one like `curl/8.0` can't be used. Clearing a field brings its standard text back.
+
+The request header and `navigator.userAgent` have what you set. `navigator.appVersion` comes from the same parts, with Firefox's short form for Firefox. The platform fits the device and the vendor fits the browser until you change those too. Frames and workers are told the same as the page.
+
+`Version` and `Safari` in the Browser field are only sent by Safari and by the Safari pages that apps open. In other apps, a part you didn't change stays the app's own, so a new device alone doesn't make an app look like Safari. If an app gives its web views different names, Tsumugi may use the name of the wrong one.
+
+A rule that changes one of the three parts stores all three and leaves out the main page's platform and vendor, so two browsers don't get mixed.
 
 ## Folders
 
@@ -29,4 +55,5 @@ WebKit puts the iOS version in the user agent, and Safari adds its own version. 
 | `SettingsTool` | Saves the settings as root |
 | `CheckTool` | Checks at install whether an iOS 17 jailbreak can load tweaks where WebKit draws pages |
 | `scripts/converter` | Changes Apple's libraries |
+| `scripts/fixes` | Puts later security fixes into them |
 | `tests` | Pages and small programs that check the result |

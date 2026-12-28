@@ -8,12 +8,17 @@ You need [this fork of Theos](https://github.com/waruhachi/theos), which has Roo
 - `shaders/angle.metallib`: ANGLE's Metal shaders, compiled for iOS 14.
 - `resources/WebCore` and `resources/WebKit`: the files from WebCore.framework, and two from WebKit.framework and WebKitLegacy.framework, all from iOS 17.7.
 
-Then run:
+Set `THEOS` to the folder of that Theos, then run:
 
-    scripts/libraries.sh        # converts the libraries
+    scripts/libraries.sh        # converts the libraries and adds the fixes
     scripts/test-first-use.sh   # checks the switching code on this Mac
+    scripts/test-rules.sh       # checks the settings and the website rules on this Mac
     scripts/package.sh          # builds and checks all three packages
 
 `make` on its own compiles Tsumugi's own code without those files, but it can't make a package.
 
-`scripts/page.sh` opens one of the pages in `tests` on a device and prints what it found.
+The first run downloads the parts of WebKit's source that the fixes need and compiles them with Xcode. That needs about 5 GB of free space in `build/fixes`. [scripts/fixes](../scripts/fixes) explains how they get into Apple's libraries.
+
+`scripts/test-app.sh Permissions` and `tests/Permissions/run.py` check on a device that a page never gets a process that may do more than its website.
+
+`scripts/page.sh` opens one of the pages in `tests` on a device and prints what it found. After a change in `scripts/fixes`, run it with `tests/Fixes`, which uses the added functions that call back into Apple's code.

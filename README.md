@@ -27,7 +27,10 @@ It runs on iOS 14.0 through 17.6, on rootful, rootless and roothide jailbreaks. 
 - Leaves an app alone until it first opens a web view.
 - Leaves app extensions, Apple's other apps and your package manager on iOS's own WebKit.
 - Keeps the JavaScript JIT off, because attackers use it more than any other part of WebKit. You can turn it on in the settings.
-- Lets you turn WebAssembly, WebGL, and voice and video calls on or off in Settings > Tsumugi.
+- Fixes 59 known bugs outside the JavaScript engine that iOS 17.7 never got fixes for. [Security](docs/security.md) says what is still open.
+- Lets you turn WebAssembly, WebGL, voice calls and video calls on or off in Settings > Tsumugi. A switch at the top turns Tsumugi itself off.
+- Has rules for single websites, so you can turn the JIT on only where you need it.
+- Lets you change the user agent, platform and vendor that websites are told.
 
 ## Compatibility
 
@@ -45,7 +48,11 @@ The JIT turns a page's scripts into machine code while the page runs. With it of
 - **Basic** turns on the simplest compiler only. It is faster than off, and it leaves out the parts that attackers have used most.
 - **Full** is as fast as iOS's own WebKit. Its known bugs were fixed only in later iOS versions, so any website you open could use them. WebAssembly needs this choice and has a switch of its own.
 
-Keeping the JIT off lowers the risk but doesn't remove it. The rest of this WebKit has known bugs too, and iOS 17 never got fixes for them. [Security](docs/security.md) has the details.
+If only a few websites need the JIT, leave it off and add a rule for each of them under Website rules in Settings > Tsumugi. Ads and everything else inside those pages get it too. A rule can only turn something on for pages with https.
+
+Changes apply right away. Open pages load again, and text you haven't sent is lost.
+
+Keeping the JIT off lowers the risk but doesn't remove it. The rest of this WebKit has known bugs too, and not all of them could be fixed. [Security](docs/security.md) has the details.
 
 ## Localization and open source
 
