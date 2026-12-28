@@ -1,0 +1,16 @@
+#include "WebCorePrefix.h"
+#ifdef __cplusplus
+	#include "config.h"
+	#include "Document.h"
+	#include "Element.h"
+	#include "HTMLElement.h"
+	#include "Page.h"
+	#include "LocalFrame.h"
+	#include "LocalFrameView.h"
+	#include "RenderStyleInlines.h"
+	#include "RenderBox.h"
+	#include "FrameLoader.h"
+	#include "Settings.h"
+	#include "ResourceRequest.h"
+	#include "ResourceResponse.h"
+#endif

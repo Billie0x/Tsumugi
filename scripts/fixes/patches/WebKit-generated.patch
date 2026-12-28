@@ -1,0 +1,152 @@
+diff --git a/WebPageProxyMessageReceiver.cpp b/WebPageProxyMessageReceiver.cpp
+index 4a8bc1ce46d9..611377847f42 100644
+--- a/WebPageProxyMessageReceiver.cpp
++++ b/WebPageProxyMessageReceiver.cpp
+@@ -24,6 +24,7 @@
+ 
+ #include "config.h"
+ #include "WebPageProxy.h"
++#include "PageClient.h"
+ 
+ #include "ArgumentCoders.h" // NOLINT
+ #if ENABLE(ARKIT_INLINE_PREVIEW_MAC)
+@@ -1013,124 +1014,24 @@ void WebPageProxy::didReceiveMessage(IPC::Connection& connection, IPC::Decoder&
+     ASSERT_NOT_REACHED_WITH_MESSAGE("Unhandled message %s to %" PRIu64, IPC::description(decoder.messageName()), decoder.destinationID());
+ }
+ 
++// Apple's own version of the next function.
++HashSet<WebPageProxyIdentifier>& pagesCallingCreateNewPage();
++void dismissOpenPickers(PageClient&);
++bool originalDidReceiveSyncMessage(WebPageProxy&, IPC::Connection&, IPC::Decoder&, UniqueRef<IPC::Encoder>&) asm("__TsumugiOriginal__ZN6WebKit12WebPageProxy21didReceiveSyncMessageERN3IPC10ConnectionERNS1_7DecoderERN3WTF9UniqueRefINS1_7EncoderEEE");
++
+ bool WebPageProxy::didReceiveSyncMessage(IPC::Connection& connection, IPC::Decoder& decoder, UniqueRef<IPC::Encoder>& replyEncoder)
+ {
++    if (decoder.messageName() != Messages::WebPageProxy::CreateNewPage::name())
++        return originalDidReceiveSyncMessage(*this, connection, decoder, replyEncoder);
++
+     Ref protectedThis { *this };
+-    if (decoder.messageName() == Messages::WebPageProxy::CreateNewPage::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::CreateNewPage>(connection, decoder, replyEncoder, this, &WebPageProxy::createNewPage);
+-    if (decoder.messageName() == Messages::WebPageProxy::RunJavaScriptAlert::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::RunJavaScriptAlert>(connection, decoder, replyEncoder, this, &WebPageProxy::runJavaScriptAlert);
+-    if (decoder.messageName() == Messages::WebPageProxy::RunJavaScriptConfirm::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::RunJavaScriptConfirm>(connection, decoder, replyEncoder, this, &WebPageProxy::runJavaScriptConfirm);
+-    if (decoder.messageName() == Messages::WebPageProxy::RunJavaScriptPrompt::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::RunJavaScriptPrompt>(connection, decoder, replyEncoder, this, &WebPageProxy::runJavaScriptPrompt);
+-    if (decoder.messageName() == Messages::WebPageProxy::GetToolbarsAreVisible::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::GetToolbarsAreVisible>(connection, decoder, replyEncoder, this, &WebPageProxy::getToolbarsAreVisible);
+-    if (decoder.messageName() == Messages::WebPageProxy::GetMenuBarIsVisible::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::GetMenuBarIsVisible>(connection, decoder, replyEncoder, this, &WebPageProxy::getMenuBarIsVisible);
+-    if (decoder.messageName() == Messages::WebPageProxy::GetStatusBarIsVisible::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::GetStatusBarIsVisible>(connection, decoder, replyEncoder, this, &WebPageProxy::getStatusBarIsVisible);
+-    if (decoder.messageName() == Messages::WebPageProxy::GetWindowFrame::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::GetWindowFrame>(connection, decoder, replyEncoder, this, &WebPageProxy::getWindowFrame);
+-    if (decoder.messageName() == Messages::WebPageProxy::ScreenToRootView::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::ScreenToRootView>(connection, decoder, replyEncoder, this, &WebPageProxy::screenToRootView);
+-    if (decoder.messageName() == Messages::WebPageProxy::RootViewToScreen::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::RootViewToScreen>(connection, decoder, replyEncoder, this, &WebPageProxy::rootViewToScreen);
+-    if (decoder.messageName() == Messages::WebPageProxy::AccessibilityScreenToRootView::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::AccessibilityScreenToRootView>(connection, decoder, replyEncoder, this, &WebPageProxy::accessibilityScreenToRootView);
+-    if (decoder.messageName() == Messages::WebPageProxy::RootViewToAccessibilityScreen::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::RootViewToAccessibilityScreen>(connection, decoder, replyEncoder, this, &WebPageProxy::rootViewToAccessibilityScreen);
+-    if (decoder.messageName() == Messages::WebPageProxy::RunBeforeUnloadConfirmPanel::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::RunBeforeUnloadConfirmPanel>(connection, decoder, replyEncoder, this, &WebPageProxy::runBeforeUnloadConfirmPanel);
+-    if (decoder.messageName() == Messages::WebPageProxy::PrintFrame::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::PrintFrame>(connection, decoder, replyEncoder, this, &WebPageProxy::printFrame);
+-    if (decoder.messageName() == Messages::WebPageProxy::DecidePolicyForNavigationActionSync::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::DecidePolicyForNavigationActionSync>(connection, decoder, replyEncoder, this, &WebPageProxy::decidePolicyForNavigationActionSync);
+-#if PLATFORM(IOS_FAMILY)
+-    if (decoder.messageName() == Messages::WebPageProxy::InterpretKeyEvent::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::InterpretKeyEvent>(connection, decoder, replyEncoder, this, &WebPageProxy::interpretKeyEvent);
+-#endif
+-    if (decoder.messageName() == Messages::WebPageProxy::BackForwardGoToItem::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::BackForwardGoToItem>(connection, decoder, replyEncoder, this, &WebPageProxy::backForwardGoToItem);
+-    if (decoder.messageName() == Messages::WebPageProxy::BackForwardItemAtIndex::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::BackForwardItemAtIndex>(connection, decoder, replyEncoder, this, &WebPageProxy::backForwardItemAtIndex);
+-    if (decoder.messageName() == Messages::WebPageProxy::BackForwardListContainsItem::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::BackForwardListContainsItem>(connection, decoder, replyEncoder, this, &WebPageProxy::backForwardListContainsItem);
+-    if (decoder.messageName() == Messages::WebPageProxy::BackForwardListCounts::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::BackForwardListCounts>(connection, decoder, replyEncoder, this, &WebPageProxy::backForwardListCounts);
+-    if (decoder.messageName() == Messages::WebPageProxy::CanUndoRedo::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::CanUndoRedo>(connection, decoder, replyEncoder, this, &WebPageProxy::canUndoRedo);
+-    if (decoder.messageName() == Messages::WebPageProxy::ExecuteUndoRedo::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::ExecuteUndoRedo>(connection, decoder, replyEncoder, this, &WebPageProxy::executeUndoRedo);
+-    if (decoder.messageName() == Messages::WebPageProxy::RequestDOMPasteAccess::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::RequestDOMPasteAccess>(connection, decoder, replyEncoder, this, &WebPageProxy::requestDOMPasteAccess);
+-    if (decoder.messageName() == Messages::WebPageProxy::ExceededDatabaseQuota::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::ExceededDatabaseQuota>(connection, decoder, replyEncoder, this, &WebPageProxy::exceededDatabaseQuota);
+-    if (decoder.messageName() == Messages::WebPageProxy::ReachedApplicationCacheOriginQuota::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::ReachedApplicationCacheOriginQuota>(connection, decoder, replyEncoder, this, &WebPageProxy::reachedApplicationCacheOriginQuota);
+-#if USE(UNIFIED_TEXT_CHECKING)
+-    if (decoder.messageName() == Messages::WebPageProxy::CheckTextOfParagraph::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::CheckTextOfParagraph>(connection, decoder, replyEncoder, this, &WebPageProxy::checkTextOfParagraph);
+-#endif
+-    if (decoder.messageName() == Messages::WebPageProxy::CheckSpellingOfString::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::CheckSpellingOfString>(connection, decoder, replyEncoder, this, &WebPageProxy::checkSpellingOfString);
+-    if (decoder.messageName() == Messages::WebPageProxy::CheckGrammarOfString::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::CheckGrammarOfString>(connection, decoder, replyEncoder, this, &WebPageProxy::checkGrammarOfString);
+-    if (decoder.messageName() == Messages::WebPageProxy::SpellingUIIsShowing::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::SpellingUIIsShowing>(connection, decoder, replyEncoder, this, &WebPageProxy::spellingUIIsShowing);
+-    if (decoder.messageName() == Messages::WebPageProxy::GetGuessesForWord::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::GetGuessesForWord>(connection, decoder, replyEncoder, this, &WebPageProxy::getGuessesForWord);
+-#if PLATFORM(COCOA)
+-    if (decoder.messageName() == Messages::WebPageProxy::ExecuteSavedCommandBySelector::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::ExecuteSavedCommandBySelector>(connection, decoder, replyEncoder, this, &WebPageProxy::executeSavedCommandBySelector);
+-    if (decoder.messageName() == Messages::WebPageProxy::GetIsSpeaking::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::GetIsSpeaking>(connection, decoder, replyEncoder, this, &WebPageProxy::getIsSpeaking);
+-#endif
+-#if USE(APPKIT)
+-    if (decoder.messageName() == Messages::WebPageProxy::SubstitutionsPanelIsShowing::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::SubstitutionsPanelIsShowing>(connection, decoder, replyEncoder, this, &WebPageProxy::substitutionsPanelIsShowing);
+-#endif
+-#if PLATFORM(MAC)
+-    if (decoder.messageName() == Messages::WebPageProxy::DismissCorrectionPanelSoon::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::DismissCorrectionPanelSoon>(connection, decoder, replyEncoder, this, &WebPageProxy::dismissCorrectionPanelSoon);
+-#endif
+-#if USE(DICTATION_ALTERNATIVES)
+-    if (decoder.messageName() == Messages::WebPageProxy::DictationAlternatives::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::DictationAlternatives>(connection, decoder, replyEncoder, this, &WebPageProxy::dictationAlternatives);
+-#endif
+-    if (decoder.messageName() == Messages::WebPageProxy::LoadRecentSearches::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::LoadRecentSearches>(connection, decoder, replyEncoder, this, &WebPageProxy::loadRecentSearches);
+-    if (decoder.messageName() == Messages::WebPageProxy::WrapCryptoKey::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::WrapCryptoKey>(connection, decoder, replyEncoder, this, &WebPageProxy::wrapCryptoKey);
+-    if (decoder.messageName() == Messages::WebPageProxy::UnwrapCryptoKey::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::UnwrapCryptoKey>(connection, decoder, replyEncoder, this, &WebPageProxy::unwrapCryptoKey);
+-    if (decoder.messageName() == Messages::WebPageProxy::HandleSynchronousMessage::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::HandleSynchronousMessage>(connection, decoder, replyEncoder, this, &WebPageProxy::handleSynchronousMessage);
+-    if (decoder.messageName() == Messages::WebPageProxy::LoadSynchronousURLSchemeTask::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::LoadSynchronousURLSchemeTask>(connection, decoder, replyEncoder, this, &WebPageProxy::loadSynchronousURLSchemeTask);
+-#if ENABLE(ATTACHMENT_ELEMENT)
+-    if (decoder.messageName() == Messages::WebPageProxy::SerializedAttachmentDataForIdentifiers::name() && attachmentElementEnabled())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::SerializedAttachmentDataForIdentifiers>(connection, decoder, replyEncoder, this, &WebPageProxy::serializedAttachmentDataForIdentifiers);
+-#endif
+-#if ENABLE(SPEECH_SYNTHESIS)
+-    if (decoder.messageName() == Messages::WebPageProxy::SpeechSynthesisVoiceList::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::SpeechSynthesisVoiceList>(connection, decoder, replyEncoder, this, &WebPageProxy::speechSynthesisVoiceList);
+-#endif
+-#if ENABLE(PDF_PLUGIN) && PLATFORM(MAC)
+-    if (decoder.messageName() == Messages::WebPageProxy::ShowPDFContextMenu::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::ShowPDFContextMenu>(connection, decoder, replyEncoder, this, &WebPageProxy::showPDFContextMenu);
+-#endif
+-    if (decoder.messageName() == Messages::WebPageProxy::RenderTreeAsText::name())
+-        return IPC::handleMessageSynchronous<Messages::WebPageProxy::RenderTreeAsText>(connection, decoder, replyEncoder, this, &WebPageProxy::renderTreeAsText);
+-    UNUSED_PARAM(connection);
+-    UNUSED_PARAM(decoder);
+-    UNUSED_PARAM(replyEncoder);
+-#if ENABLE(IPC_TESTING_API)
+-    if (connection.ignoreInvalidMessageForTesting())
+-        return false;
+-#endif // ENABLE(IPC_TESTING_API)
+-    ASSERT_NOT_REACHED_WITH_MESSAGE("Unhandled synchronous message %s to %" PRIu64, description(decoder.messageName()), decoder.destinationID());
+-    return false;
++    pagesCallingCreateNewPage().add(identifier());
++    bool result = originalDidReceiveSyncMessage(*this, connection, decoder, replyEncoder);
++    pagesCallingCreateNewPage().remove(identifier());
++
++    if (m_pageClient)
++        dismissOpenPickers(*m_pageClient);
++    return result;
+ }
+ 
+ } // namespace WebKit

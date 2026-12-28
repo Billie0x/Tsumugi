@@ -1,0 +1,5 @@
+# WebKit's headers only compile in the order they are listed in.
+BasedOnStyle: InheritParentConfig
+SortIncludes:
+  Enabled: false
+IncludeBlocks: Preserve

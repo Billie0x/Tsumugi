@@ -1,0 +1,9 @@
+# signatures that check_pointers.py reports although they are right; each was read by hand
+# Apple has this one in the tables of its functions, but no code of its own that calls it directly
+code IA 0x1e01
+# the place is right (0x4a8), but it is added to the address before the read, which the check doesn't follow
+place 0xcc0e 0x0
+# HasOneRef of a counted object is part of the class itself, so every class has its own number, and only code for that class uses it
+data IA 0xf7b1
+# Apple's tables of video decoder factories have this one at the same place, but nothing of Apple's calls it directly
+code IA 0x6bef

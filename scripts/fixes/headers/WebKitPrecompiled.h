@@ -1,0 +1,12 @@
+#include "WebKit2Prefix.h"
+#include "config.h"
+#include "Decoder.h"
+#include "Encoder.h"
+#include "ArgumentCoders.h"
+#include "Connection.h"
+#include "HandleMessage.h"
+#include "GeneratedSerializers.h"
+#include "WebCoreArgumentCoders.h"
+#include <WebCore/Document.h>
+#include <WebCore/ResourceRequest.h>
+#include <WebCore/ResourceResponse.h>

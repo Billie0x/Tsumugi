@@ -1,0 +1,2742 @@
+diff --git a/Source/WebCore/Modules/async-clipboard/Clipboard.cpp b/Source/WebCore/Modules/async-clipboard/Clipboard.cpp
+index ecc5a3d338cc..0cea08ee8755 100644
+--- a/Source/WebCore/Modules/async-clipboard/Clipboard.cpp
++++ b/Source/WebCore/Modules/async-clipboard/Clipboard.cpp
+@@ -34,6 +34,7 @@
+ #include "JSBlob.h"
+ #include "JSClipboardItem.h"
+ #include "JSDOMPromiseDeferred.h"
++#include "LocalDOMWindow.h"
+ #include "LocalFrame.h"
+ #include "Navigator.h"
+ #include "Page.h"
+@@ -50,6 +51,13 @@ namespace WebCore {
+ 
+ WTF_MAKE_ISO_ALLOCATED_IMPL(Clipboard);
+ 
++// Activation does not spread to cross-origin frames, the user gesture token does.
++static bool hasTransientActivation(const LocalFrame& frame)
++{
++    RefPtr window = frame.window();
++    return window && window->hasTransientActivation();
++}
++
+ static bool shouldProceedWithClipboardWrite(const LocalFrame& frame)
+ {
+     auto& settings = frame.settings();
+@@ -60,7 +68,7 @@ static bool shouldProceedWithClipboardWrite(const LocalFrame& frame)
+     case ClipboardAccessPolicy::Allow:
+         return true;
+     case ClipboardAccessPolicy::RequiresUserGesture:
+-        return UserGestureIndicator::processingUserGesture();
++        return UserGestureIndicator::processingUserGesture() && hasTransientActivation(frame);
+     case ClipboardAccessPolicy::Deny:
+         return false;
+     }
+@@ -103,7 +111,7 @@ ScriptExecutionContext* Clipboard::scriptExecutionContext() const
+ void Clipboard::readText(Ref<DeferredPromise>&& promise)
+ {
+     RefPtr frame = this->frame();
+-    if (!frame) {
++    if (!frame || !hasTransientActivation(*frame)) {
+         promise->reject(ExceptionCode::NotAllowedError);
+         return;
+     }
+@@ -161,7 +169,7 @@ void Clipboard::read(Ref<DeferredPromise>&& promise)
+     };
+ 
+     RefPtr frame = this->frame();
+-    if (!frame) {
++    if (!frame || !hasTransientActivation(*frame)) {
+         rejectPromiseAndClearActiveSession();
+         return;
+     }
+diff --git a/Source/WebCore/Modules/async-clipboard/ClipboardItemBindingsDataSource.cpp b/Source/WebCore/Modules/async-clipboard/ClipboardItemBindingsDataSource.cpp
+index 9e9f04935816..e123c92fc7b8 100644
+--- a/Source/WebCore/Modules/async-clipboard/ClipboardItemBindingsDataSource.cpp
++++ b/Source/WebCore/Modules/async-clipboard/ClipboardItemBindingsDataSource.cpp
+@@ -127,10 +127,9 @@ void ClipboardItemBindingsDataSource::getType(const String& type, Ref<DeferredPr
+ 
+ void ClipboardItemBindingsDataSource::clearItemTypeLoaders()
+ {
+-    for (auto& itemTypeLoader : m_itemTypeLoaders)
++    auto itemTypeLoaders = std::exchange(m_itemTypeLoaders, { });
++    for (auto& itemTypeLoader : itemTypeLoaders)
+         itemTypeLoader->invokeCompletionHandler();
+-
+-    m_itemTypeLoaders.clear();
+ }
+ 
+ void ClipboardItemBindingsDataSource::collectDataForWriting(Clipboard& destination, CompletionHandler<void(std::optional<PasteboardCustomData>)>&& completion)
+diff --git a/Source/WebCore/Modules/entriesapi/DOMFileSystem.cpp b/Source/WebCore/Modules/entriesapi/DOMFileSystem.cpp
+index e86b3dcc356c..065c0d64be3a 100644
+--- a/Source/WebCore/Modules/entriesapi/DOMFileSystem.cpp
++++ b/Source/WebCore/Modules/entriesapi/DOMFileSystem.cpp
+@@ -247,6 +247,9 @@ void DOMFileSystem::listDirectory(ScriptExecutionContext& context, FileSystemDir
+         return;
+     }
+ 
++    if (m_rootPath.isEmpty())
++        return completionHandler(Exception { ExceptionCode::NotFoundError, "Path does not exist"_s });
++
+     m_workQueue->dispatch([protectedThis = Ref { *this }, context = Ref { context }, completionHandler = WTFMove(completionHandler), fullPath = crossThreadCopy(WTFMove(fullPath)), directoryVirtualPath = crossThreadCopy(WTFMove(directoryVirtualPath))]() mutable {
+         auto listedChildren = listDirectoryWithMetadata(fullPath);
+         callOnMainThread([protectedThis = WTFMove(protectedThis), context = WTFMove(context), completionHandler = WTFMove(completionHandler), listedChildren = crossThreadCopy(WTFMove(listedChildren)), directoryVirtualPath = WTFMove(directoryVirtualPath).isolatedCopy()]() mutable {
+@@ -262,6 +265,10 @@ void DOMFileSystem::getParent(ScriptExecutionContext& context, FileSystemEntry&
+     auto virtualPath = resolveRelativeVirtualPath(entry.virtualPath(), ".."_s);
+     ASSERT(virtualPath[0] == '/');
+     auto fullPath = evaluatePath(virtualPath);
++
++    if (m_rootPath.isEmpty())
++        return completionCallback(Exception { ExceptionCode::NotFoundError, "Path does not exist"_s });
++
+     m_workQueue->dispatch([protectedThis = Ref { *this }, context = Ref { context }, fullPath = crossThreadCopy(WTFMove(fullPath)), virtualPath = crossThreadCopy(WTFMove(virtualPath)), completionCallback = WTFMove(completionCallback)]() mutable {
+         auto validatedVirtualPath = validatePathIsExpectedType(fullPath, WTFMove(virtualPath), FileSystem::FileType::Directory);
+         callOnMainThread([protectedThis = WTFMove(protectedThis), context = WTFMove(context), validatedVirtualPath = crossThreadCopy(WTFMove(validatedVirtualPath)), completionCallback = WTFMove(completionCallback)]() mutable {
+diff --git a/Source/WebCore/Modules/mediastream/RTCRtpScriptTransformer.cpp b/Source/WebCore/Modules/mediastream/RTCRtpScriptTransformer.cpp
+index 08ad3724a13e..de99737e30e7 100644
+--- a/Source/WebCore/Modules/mediastream/RTCRtpScriptTransformer.cpp
++++ b/Source/WebCore/Modules/mediastream/RTCRtpScriptTransformer.cpp
+@@ -108,12 +108,18 @@ ExceptionOr<Ref<WritableStream>> RTCRtpScriptTransformer::writable()
+             if (scope.exception())
+                 return Exception { ExceptionCode::ExistingExceptionError };
+ 
++            bool isVideo = false;
+             auto rtcFrame = WTF::switchOn(frame, [&](RefPtr<RTCEncodedAudioFrame>& value) {
+                 return value->rtcFrame();
+             }, [&](RefPtr<RTCEncodedVideoFrame>& value) {
++                isVideo = true;
+                 return value->rtcFrame();
+             });
+ 
++            // The conversion can run script, which may have cleared the backend.
++            if (!transformer->m_backend || isVideo != (transformer->m_backend->mediaType() == RTCRtpTransformBackend::MediaType::Video))
++                return { };
++
+             // If no data, skip the frame since there is nothing to packetize or decode.
+             if (rtcFrame->data().data()) {
+ #if !RELEASE_LOG_DISABLED
+diff --git a/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCRtpTransformBackend.cpp b/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCRtpTransformBackend.cpp
+index 6981e75382d3..93a4e5e473ed 100644
+--- a/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCRtpTransformBackend.cpp
++++ b/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCRtpTransformBackend.cpp
+@@ -68,8 +68,15 @@ void LibWebRTCRtpTransformBackend::sendFrameToOutput(std::unique_ptr<webrtc::Tra
+ 
+ void LibWebRTCRtpTransformBackend::processTransformedFrame(RTCRtpTransformableFrame& frame)
+ {
+-    if (auto rtcFrame = static_cast<LibWebRTCRtpTransformableFrame&>(frame).takeRTCFrame())
+-        sendFrameToOutput(WTFMove(rtcFrame));
++    auto rtcFrame = static_cast<LibWebRTCRtpTransformableFrame&>(frame).takeRTCFrame();
++    if (!rtcFrame)
++        return;
++
++    using Direction = webrtc::TransformableFrameInterface::Direction;
++    if (rtcFrame->GetDirection() != (m_side == Side::Sender ? Direction::kSender : Direction::kReceiver))
++        return;
++
++    sendFrameToOutput(WTFMove(rtcFrame));
+ }
+ 
+ void LibWebRTCRtpTransformBackend::Transform(std::unique_ptr<webrtc::TransformableFrameInterface> rtcFrame)
+diff --git a/Source/WebCore/Modules/webaudio/AudioWorkletGlobalScope.cpp b/Source/WebCore/Modules/webaudio/AudioWorkletGlobalScope.cpp
+index ffd4671de103..8ad50f320b59 100644
+--- a/Source/WebCore/Modules/webaudio/AudioWorkletGlobalScope.cpp
++++ b/Source/WebCore/Modules/webaudio/AudioWorkletGlobalScope.cpp
+@@ -42,13 +42,30 @@
+ #include "JSDOMConvert.h"
+ #include "WebCoreOpaqueRootInlines.h"
+ #include <JavaScriptCore/JSLock.h>
++#include "ContentSecurityPolicy.h"
++#include "ContentSecurityPolicyResponseHeaders.h"
+ #include <wtf/CrossThreadCopier.h>
++#include <wtf/NeverDestroyed.h>
+ #include <wtf/IsoMallocInlines.h>
+ 
+ namespace WebCore {
+ 
+ WTF_MAKE_ISO_ALLOCATED_IMPL(AudioWorkletGlobalScope);
+ 
++static Lock workletPolicyLock;
++
++static HashMap<String, ContentSecurityPolicyResponseHeaders>& workletPolicies()
++{
++    static NeverDestroyed<HashMap<String, ContentSecurityPolicyResponseHeaders>> policies;
++    return policies;
++}
++
++void AudioWorkletGlobalScope::setPolicyForWorklet(const String& identifier, ContentSecurityPolicyResponseHeaders&& headers)
++{
++    Locker locker { workletPolicyLock };
++    workletPolicies().set(identifier.isolatedCopy(), WTFMove(headers).isolatedCopy());
++}
++
+ RefPtr<AudioWorkletGlobalScope> AudioWorkletGlobalScope::tryCreate(AudioWorkletThread& thread, const WorkletParameters& parameters)
+ {
+     auto vm = JSC::VM::tryCreate();
+@@ -56,6 +73,19 @@ RefPtr<AudioWorkletGlobalScope> AudioWorkletGlobalScope::tryCreate(AudioWorkletT
+         return nullptr;
+     auto scope = adoptRef(*new AudioWorkletGlobalScope(thread, vm.releaseNonNull(), parameters));
+     scope->addToContextsMap();
++
++    std::optional<ContentSecurityPolicyResponseHeaders> policy;
++    {
++        Locker locker { workletPolicyLock };
++        auto entry = workletPolicies().find(parameters.identifier);
++        if (entry != workletPolicies().end()) {
++            policy = WTFMove(entry->value);
++            workletPolicies().remove(entry);
++        }
++    }
++    if (policy)
++        scope->checkedContentSecurityPolicy()->didReceiveHeaders(*policy, String { });
++
+     return scope;
+ }
+ 
+diff --git a/Source/WebCore/Modules/webaudio/AudioWorkletGlobalScope.h b/Source/WebCore/Modules/webaudio/AudioWorkletGlobalScope.h
+index 68b305501d7d..8262d81298c0 100644
+--- a/Source/WebCore/Modules/webaudio/AudioWorkletGlobalScope.h
++++ b/Source/WebCore/Modules/webaudio/AudioWorkletGlobalScope.h
+@@ -44,6 +44,7 @@ namespace WebCore {
+ class AudioWorkletProcessorConstructionData;
+ class AudioWorkletProcessor;
+ class AudioWorkletThread;
++class ContentSecurityPolicyResponseHeaders;
+ class JSAudioWorkletProcessorConstructor;
+ 
+ struct WorkletParameters;
+@@ -52,6 +53,7 @@ class AudioWorkletGlobalScope final : public WorkletGlobalScope {
+     WTF_MAKE_ISO_ALLOCATED(AudioWorkletGlobalScope);
+ public:
+     static RefPtr<AudioWorkletGlobalScope> tryCreate(AudioWorkletThread&, const WorkletParameters&);
++    static void setPolicyForWorklet(const String& identifier, ContentSecurityPolicyResponseHeaders&&);
+     ~AudioWorkletGlobalScope();
+ 
+     ExceptionOr<void> registerProcessor(String&& name, Ref<JSAudioWorkletProcessorConstructor>&&);
+diff --git a/Source/WebCore/Modules/webaudio/AudioWorkletMessagingProxy.cpp b/Source/WebCore/Modules/webaudio/AudioWorkletMessagingProxy.cpp
+index dd7c154f6d79..6e93cc8eb8cb 100644
+--- a/Source/WebCore/Modules/webaudio/AudioWorkletMessagingProxy.cpp
++++ b/Source/WebCore/Modules/webaudio/AudioWorkletMessagingProxy.cpp
+@@ -34,6 +34,8 @@
+ #include "AudioWorkletGlobalScope.h"
+ #include "AudioWorkletThread.h"
+ #include "BaseAudioContext.h"
++#include "ContentSecurityPolicy.h"
++#include "ContentSecurityPolicyResponseHeaders.h"
+ #include "CacheStorageConnection.h"
+ #include "Document.h"
+ #include "LocalFrame.h"
+@@ -51,6 +53,9 @@ static WorkletParameters generateWorkletParameters(AudioWorklet& worklet)
+     auto jsRuntimeFlags = document->settings().javaScriptRuntimeFlags();
+     RELEASE_ASSERT(document->sessionID());
+ 
++    if (CheckedPtr policy = document->contentSecurityPolicy())
++        AudioWorkletGlobalScope::setPolicyForWorklet(worklet.identifier(), policy->responseHeaders());
++
+     return {
+         document->url(),
+         jsRuntimeFlags,
+diff --git a/Source/WebCore/Modules/webaudio/BaseAudioContext.cpp b/Source/WebCore/Modules/webaudio/BaseAudioContext.cpp
+index 5b9005ebe610..d0684a09182c 100644
+--- a/Source/WebCore/Modules/webaudio/BaseAudioContext.cpp
++++ b/Source/WebCore/Modules/webaudio/BaseAudioContext.cpp
+@@ -296,7 +296,13 @@ void BaseAudioContext::decodeAudioData(Ref<ArrayBuffer>&& audioData, RefPtr<Audi
+     if (!m_audioDecoder)
+         m_audioDecoder = makeUnique<AsyncAudioDecoder>();
+ 
+-    auto p = m_audioDecoder->decodeAsync(WTFMove(audioData), sampleRate());
++    RefPtr audioDataCopy = ArrayBuffer::tryCreate(audioData->data(), audioData->byteLength());
++    if (!audioDataCopy) {
++        promise->reject(Exception { ExceptionCode::QuotaExceededError, "Not enough memory to decode the audio data"_s });
++        return;
++    }
++
++    auto p = m_audioDecoder->decodeAsync(audioDataCopy.releaseNonNull(), sampleRate());
+     p->whenSettled(RunLoop::current(), [this, activity = makePendingActivity(*this), successCallback = WTFMove(successCallback), errorCallback = WTFMove(errorCallback), promise = WTFMove(promise)] (DecodingTaskPromise::Result&& result) mutable {
+         queueTaskKeepingObjectAlive(*this, TaskSource::InternalAsyncTask, [successCallback = WTFMove(successCallback), errorCallback = WTFMove(errorCallback), promise = WTFMove(promise), result = WTFMove(result)]() mutable {
+             if (!result) {
+diff --git a/Source/WebCore/animation/KeyframeEffect.cpp b/Source/WebCore/animation/KeyframeEffect.cpp
+index 5be823e8e15c..ee80918baa06 100644
+--- a/Source/WebCore/animation/KeyframeEffect.cpp
++++ b/Source/WebCore/animation/KeyframeEffect.cpp
+@@ -1458,14 +1458,38 @@ void KeyframeEffect::getAnimatedStyle(std::unique_ptr<RenderStyle>& animatedStyl
+ 
+ void KeyframeEffect::setAnimatedPropertiesInStyle(RenderStyle& targetStyle, double iterationProgress,  double currentIteration)
+ {
+-    auto& properties = m_blendingKeyframes.properties();
++    // Blending can load a font and run script that replaces m_blendingKeyframes, so work on a copy.
++    class KeyframesSnapshot final : public KeyframeInterpolation {
++    public:
++        explicit KeyframesSnapshot(KeyframeEffect& effect)
++            : m_effect(effect)
++            , m_keyframes(effect.m_blendingKeyframes.animationName())
++        {
++            m_keyframes.copyKeyframes(effect.m_blendingKeyframes);
++        }
++
++        const BlendingKeyframes& keyframes() const { return m_keyframes; }
++
++    private:
++        CompositeOperation compositeOperation() const final { return m_effect->compositeOperation(); }
++        bool isPropertyAdditiveOrCumulative(Property property) const final { return m_effect->isPropertyAdditiveOrCumulative(property); }
++        IterationCompositeOperation iterationCompositeOperation() const final { return m_effect->iterationCompositeOperation(); }
++        const Keyframe& keyframeAtIndex(size_t index) const final { return m_keyframes[index]; }
++        size_t numberOfKeyframes() const final { return m_keyframes.size(); }
++        const TimingFunction* timingFunctionForKeyframe(const Keyframe& keyframe) const final { return m_effect->timingFunctionForKeyframe(keyframe); }
++
++        Ref<KeyframeEffect> m_effect;
++        BlendingKeyframes m_keyframes;
++    };
+ 
+     // In the case of CSS Transitions we already know that there are only two keyframes, one where offset=0 and one where offset=1,
+     // and only a single CSS property so we can simply blend based on the style available on those keyframes with the provided iteration
+     // progress which already accounts for the transition's timing function.
+     if (m_animationType == WebAnimationType::CSSTransition) {
+-        ASSERT(properties.size() == 1);
+-        CSSPropertyAnimation::blendProperty(*this, *properties.begin(), targetStyle, *m_blendingKeyframes[0].style(), *m_blendingKeyframes[1].style(), iterationProgress, m_compositeOperation);
++        KeyframesSnapshot snapshot(*this);
++        auto& keyframes = snapshot.keyframes();
++        ASSERT(keyframes.properties().size() == 1);
++        CSSPropertyAnimation::blendProperty(*this, *keyframes.properties().begin(), targetStyle, *keyframes[0].style(), *keyframes[1].style(), iterationProgress, m_compositeOperation);
+         return;
+     }
+ 
+@@ -1479,11 +1503,14 @@ void KeyframeEffect::setAnimatedPropertiesInStyle(RenderStyle& targetStyle, doub
+     if (m_blendingKeyframes.isEmpty())
+         return;
+ 
++    bool hasExplicitlyInheritedKeyframeProperty = m_blendingKeyframes.hasExplicitlyInheritedKeyframeProperty();
++    KeyframesSnapshot snapshot(*this);
++
+     BlendingKeyframe propertySpecificKeyframeWithZeroOffset(0, RenderStyle::clonePtr(targetStyle));
+     BlendingKeyframe propertySpecificKeyframeWithOneOffset(1, RenderStyle::clonePtr(targetStyle));
+ 
+-    for (auto property : properties) {
+-        auto interval = interpolationKeyframes(property, iterationProgress, propertySpecificKeyframeWithZeroOffset, propertySpecificKeyframeWithOneOffset);
++    for (auto property : snapshot.keyframes().properties()) {
++        auto interval = snapshot.interpolationKeyframes(property, iterationProgress, propertySpecificKeyframeWithZeroOffset, propertySpecificKeyframeWithOneOffset);
+ 
+         auto* startBlendingKeyframe = dynamicDowncast<BlendingKeyframe>(interval.endpoints.first());
+         auto* endBlendingKeyframe = dynamicDowncast<BlendingKeyframe>(interval.endpoints.last());
+@@ -1530,13 +1557,13 @@ void KeyframeEffect::setAnimatedPropertiesInStyle(RenderStyle& targetStyle, doub
+             return CSSPropertyAnimation::propertyRequiresBlendingForAccumulativeIteration(*this, property, startKeyframeStyle, endKeyframeStyle);
+         };
+ 
+-        interpolateKeyframes(property, interval, iterationProgress, currentIteration, iterationDuration(), composeProperty, accumulateProperty, interpolateProperty, requiresBlendingForAccumulativeIterationCallback);
++        snapshot.interpolateKeyframes(property, interval, iterationProgress, currentIteration, iterationDuration(), composeProperty, accumulateProperty, interpolateProperty, requiresBlendingForAccumulativeIterationCallback);
+     }
+ 
+     // In case one of the animated properties has its value set to "inherit" in one of the keyframes,
+     // let's mark the resulting animated style as having an explicitly inherited property such that
+     // a future style update accounts for this in a future call to TreeResolver::determineResolutionType().
+-    if (m_blendingKeyframes.hasExplicitlyInheritedKeyframeProperty())
++    if (hasExplicitlyInheritedKeyframeProperty)
+         targetStyle.setHasExplicitlyInheritedProperties();
+ }
+ 
+diff --git a/Source/WebCore/bindings/js/CachedScriptFetcher.cpp b/Source/WebCore/bindings/js/CachedScriptFetcher.cpp
+index f49213bf0301..01bbaad723ef 100644
+--- a/Source/WebCore/bindings/js/CachedScriptFetcher.cpp
++++ b/Source/WebCore/bindings/js/CachedScriptFetcher.cpp
+@@ -44,7 +44,7 @@ Ref<CachedScriptFetcher> CachedScriptFetcher::create(const String& charset)
+ 
+ CachedResourceHandle<CachedScript> CachedScriptFetcher::requestModuleScript(Document& document, const URL& sourceURL, String&& integrity) const
+ {
+-    return requestScriptWithCache(document, sourceURL, String { }, WTFMove(integrity), { });
++    return requestScriptWithCache(document, sourceURL, "anonymous"_s, WTFMove(integrity), { });
+ }
+ 
+ CachedResourceHandle<CachedScript> CachedScriptFetcher::requestScriptWithCache(Document& document, const URL& sourceURL, const String& crossOriginMode, String&& integrity, std::optional<ResourceLoadPriority> resourceLoadPriority) const
+diff --git a/Source/WebCore/bindings/js/SerializedScriptValue.cpp b/Source/WebCore/bindings/js/SerializedScriptValue.cpp
+index 2d80f371bedf..aef086f1cfe8 100644
+--- a/Source/WebCore/bindings/js/SerializedScriptValue.cpp
++++ b/Source/WebCore/bindings/js/SerializedScriptValue.cpp
+@@ -6017,16 +6017,49 @@ JSValue SerializedScriptValue::deserialize(JSGlobalObject& lexicalGlobalObject,
+     return deserialize(lexicalGlobalObject, globalObject, messagePorts, dummyBlobs, dummyPaths, throwExceptions, didFail);
+ }
+ 
++static Lock takeInternalsLock;
++
+ JSValue SerializedScriptValue::deserialize(JSGlobalObject& lexicalGlobalObject, JSGlobalObject* globalObject, const Vector<RefPtr<MessagePort>>& messagePorts, const Vector<String>& blobURLs, const Vector<String>& blobFilePaths, SerializationErrorMode throwExceptions, bool* didFail)
+ {
+-    DeserializationResult result = CloneDeserializer::deserialize(&lexicalGlobalObject, globalObject, messagePorts, WTFMove(m_internals.backingStores)
++    // A message sent to several threads is one shared object, so only one of them may take these.
++    Vector<std::optional<ImageBitmapBacking>> backingStores;
++#if ENABLE(OFFSCREEN_CANVAS_IN_WORKERS)
++    Vector<std::unique_ptr<DetachedOffscreenCanvas>> detachedOffscreenCanvases;
++#endif
++#if ENABLE(WEB_RTC)
++    Vector<std::unique_ptr<DetachedRTCDataChannel>> detachedRTCDataChannels;
++#endif
++#if ENABLE(WEB_CODECS)
++    Vector<RefPtr<WebCodecsEncodedVideoChunkStorage>> serializedVideoChunks;
++    Vector<WebCodecsVideoFrameData> serializedVideoFrames;
++    Vector<RefPtr<WebCodecsEncodedAudioChunkStorage>> serializedAudioChunks;
++    Vector<WebCodecsAudioInternalData> serializedAudioData;
++#endif
++    if (m_internals.data.size()) {
++        Locker locker { takeInternalsLock };
++        backingStores = std::exchange(m_internals.backingStores, { });
+ #if ENABLE(OFFSCREEN_CANVAS_IN_WORKERS)
+-        , WTFMove(m_internals.detachedOffscreenCanvases)
++        detachedOffscreenCanvases = std::exchange(m_internals.detachedOffscreenCanvases, { });
++#endif
++#if ENABLE(WEB_RTC)
++        detachedRTCDataChannels = std::exchange(m_internals.detachedRTCDataChannels, { });
++#endif
++#if ENABLE(WEB_CODECS)
++        serializedVideoChunks = std::exchange(m_internals.serializedVideoChunks, { });
++        serializedVideoFrames = std::exchange(m_internals.serializedVideoFrames, { });
++        serializedAudioChunks = std::exchange(m_internals.serializedAudioChunks, { });
++        serializedAudioData = std::exchange(m_internals.serializedAudioData, { });
++#endif
++    }
++
++    DeserializationResult result = CloneDeserializer::deserialize(&lexicalGlobalObject, globalObject, messagePorts, WTFMove(backingStores)
++#if ENABLE(OFFSCREEN_CANVAS_IN_WORKERS)
++        , WTFMove(detachedOffscreenCanvases)
+         , m_internals.inMemoryOffscreenCanvases
+ #endif
+         , m_internals.inMemoryMessagePorts
+ #if ENABLE(WEB_RTC)
+-        , WTFMove(m_internals.detachedRTCDataChannels)
++        , WTFMove(detachedRTCDataChannels)
+ #endif
+         , m_internals.arrayBufferContentsArray.get(), m_internals.data, blobURLs, blobFilePaths, m_internals.sharedBufferContentsArray.get()
+ #if ENABLE(WEBASSEMBLY)
+@@ -6034,10 +6067,10 @@ JSValue SerializedScriptValue::deserialize(JSGlobalObject& lexicalGlobalObject,
+         , m_internals.wasmMemoryHandlesArray.get()
+ #endif
+ #if ENABLE(WEB_CODECS)
+-        , WTFMove(m_internals.serializedVideoChunks)
+-        , WTFMove(m_internals.serializedVideoFrames)
+-        , WTFMove(m_internals.serializedAudioChunks)
+-        , WTFMove(m_internals.serializedAudioData)
++        , WTFMove(serializedVideoChunks)
++        , WTFMove(serializedVideoFrames)
++        , WTFMove(serializedAudioChunks)
++        , WTFMove(serializedAudioData)
+ #endif
+         );
+     if (didFail)
+diff --git a/Source/WebCore/bindings/js/WorkerModuleScriptLoader.cpp b/Source/WebCore/bindings/js/WorkerModuleScriptLoader.cpp
+index 09b19e4008bb..e30883c7c622 100644
+--- a/Source/WebCore/bindings/js/WorkerModuleScriptLoader.cpp
++++ b/Source/WebCore/bindings/js/WorkerModuleScriptLoader.cpp
+@@ -88,7 +88,7 @@ void WorkerModuleScriptLoader::load(ScriptExecutionContext& context, URL&& sourc
+     ContentSecurityPolicyEnforcement contentSecurityPolicyEnforcement = ContentSecurityPolicyEnforcement::DoNotEnforce;
+     if (!context.shouldBypassMainWorldContentSecurityPolicy()) {
+         CheckedPtr contentSecurityPolicy = context.contentSecurityPolicy();
+-        if (fetchOptions.destination == FetchOptions::Destination::Script) {
++        if (fetchOptions.destination == FetchOptions::Destination::Script || fetchOptions.destination == FetchOptions::Destination::Audioworklet || fetchOptions.destination == FetchOptions::Destination::Paintworklet) {
+             cspCheckFailed = contentSecurityPolicy && !contentSecurityPolicy->allowScriptFromSource(m_sourceURL);
+             contentSecurityPolicyEnforcement = ContentSecurityPolicyEnforcement::EnforceScriptSrcDirective;
+         } else {
+diff --git a/Source/WebCore/css/CSSFontFace.cpp b/Source/WebCore/css/CSSFontFace.cpp
+index b73732148501..b6835dd43f9b 100644
+--- a/Source/WebCore/css/CSSFontFace.cpp
++++ b/Source/WebCore/css/CSSFontFace.cpp
+@@ -55,8 +55,10 @@ DEFINE_ALLOCATOR_WITH_HEAP_IDENTIFIER(CSSFontFace);
+ 
+ template<typename T> void iterateClients(WeakHashSet<CSSFontFace::Client>& clients, T callback)
+ {
+-    for (auto& client : copyToVectorOf<Ref<CSSFontFace::Client>>(clients))
+-        callback(client);
++    for (auto& client : copyToVectorOf<Ref<CSSFontFace::Client>>(clients)) {
++        if (clients.contains(client.get()))
++            callback(client);
++    }
+ }
+ 
+ void CSSFontFace::appendSources(CSSFontFace& fontFace, CSSValueList& srcList, ScriptExecutionContext* context, bool isInitiatingElementInUserAgentShadowTree)
+@@ -420,6 +422,8 @@ bool CSSFontFace::rangesMatchCodePoint(char32_t character) const
+ 
+ void CSSFontFace::fontLoadEventOccurred()
+ {
++    Ref protectedThis { *this };
++
+     // If the font is already in the cache, CSSFontFaceSource may report it's loaded before it is added here as a source.
+     // Let's not pump the state machine until we've got all our sources. font() and load() are smart enough to act correctly
+     // when a source is failed or succeeded before we have asked it to load.
+@@ -563,6 +567,8 @@ auto CSSFontFace::fontLoadTiming() const -> FontLoadTiming
+ 
+ void CSSFontFace::setStatus(Status newStatus)
+ {
++    Ref protectedThis { *this };
++
+     switch (newStatus) {
+     case Status::Pending:
+         ASSERT_NOT_REACHED();
+@@ -636,6 +642,8 @@ void CSSFontFace::opportunisticallyStartFontDataURLLoading()
+ 
+ size_t CSSFontFace::pump(ExternalResourceDownloadPolicy policy)
+ {
++    Ref protectedThis { *this };
++
+     if (status() == Status::Failure)
+         return 0;
+ 
+diff --git a/Source/WebCore/css/CSSImportRule.cpp b/Source/WebCore/css/CSSImportRule.cpp
+index eab14608cbe6..3e20779b32b2 100644
+--- a/Source/WebCore/css/CSSImportRule.cpp
++++ b/Source/WebCore/css/CSSImportRule.cpp
+@@ -25,6 +25,7 @@
+ #include "CSSLayerBlockRule.h"
+ #include "CSSMarkup.h"
+ #include "CSSStyleSheet.h"
++#include "CachedCSSStyleSheet.h"
+ #include "MediaList.h"
+ #include "MediaQueryParser.h"
+ #include "StyleRuleImport.h"
+@@ -120,8 +121,13 @@ CSSStyleSheet* CSSImportRule::styleSheet() const
+ { 
+     if (!m_importRule.get().styleSheet())
+         return nullptr;
++
++    std::optional<bool> isOriginClean;
++    if (auto* cachedSheet = m_importRule->cachedCSSStyleSheet())
++        isOriginClean = cachedSheet->isCORSSameOrigin();
++
+     if (!m_styleSheetCSSOMWrapper)
+-        m_styleSheetCSSOMWrapper = CSSStyleSheet::create(*m_importRule.get().styleSheet(), const_cast<CSSImportRule*>(this));
++        m_styleSheetCSSOMWrapper = CSSStyleSheet::createForImport(*m_importRule.get().styleSheet(), const_cast<CSSImportRule&>(*this), isOriginClean);
+     return m_styleSheetCSSOMWrapper.get(); 
+ }
+ 
+diff --git a/Source/WebCore/css/CSSStyleSheet.cpp b/Source/WebCore/css/CSSStyleSheet.cpp
+index 2a8a21fa3f0b..4114052746bf 100644
+--- a/Source/WebCore/css/CSSStyleSheet.cpp
++++ b/Source/WebCore/css/CSSStyleSheet.cpp
+@@ -95,6 +95,13 @@ Ref<CSSStyleSheet> CSSStyleSheet::create(Ref<StyleSheetContents>&& sheet, CSSImp
+     return adoptRef(*new CSSStyleSheet(WTFMove(sheet), ownerRule));
+ }
+ 
++Ref<CSSStyleSheet> CSSStyleSheet::createForImport(Ref<StyleSheetContents>&& sheet, CSSImportRule& ownerRule, std::optional<bool> isOriginClean)
++{
++    Ref result = create(WTFMove(sheet), &ownerRule);
++    result->m_isOriginClean = isOriginClean;
++    return result;
++}
++
+ Ref<CSSStyleSheet> CSSStyleSheet::create(Ref<StyleSheetContents>&& sheet, Node& ownerNode, const std::optional<bool>& isCleanOrigin)
+ {
+     return adoptRef(*new CSSStyleSheet(WTFMove(sheet), ownerNode, TextPosition(), false, isCleanOrigin));
+@@ -231,6 +238,7 @@ void CSSStyleSheet::didMutateRules(RuleMutationType mutationType, WhetherContent
+ {
+     ASSERT(m_contents->isMutable());
+     ASSERT(m_contents->hasOneClient());
++    m_contents->setHasResolvedNesting(false);
+ 
+     forEachStyleScope([&](Style::Scope& scope) {
+         if ((mutationType == RuleInsertion || mutationType == RuleReplace) && !contentsWereClonedForMutation && !scope.activeStyleSheetsContains(*this)) {
+@@ -267,7 +275,7 @@ void CSSStyleSheet::forEachStyleScope(const Function<void(Style::Scope&)>& apply
+         apply(*scope);
+         return;
+     }
+-    for (auto& treeScope : m_adoptingTreeScopes)
++    for (auto& treeScope : copyToVectorOf<Ref<ContainerNode>>(m_adoptingTreeScopes))
+         apply(styleScopeFor(treeScope));
+ }
+ 
+@@ -337,7 +345,7 @@ bool CSSStyleSheet::canAccessRules() const
+         return true;
+     Document* document = ownerDocument();
+     if (!document)
+-        return true;
++        return false;
+     return document->securityOrigin().canRequest(baseURL, OriginAccessPatternsForWebProcess::singleton());
+ }
+ 
+@@ -347,6 +355,9 @@ ExceptionOr<unsigned> CSSStyleSheet::insertRule(const String& ruleString, unsign
+ 
+     ASSERT(m_childRuleCSSOMWrappers.isEmpty() || m_childRuleCSSOMWrappers.size() == m_contents->ruleCount());
+ 
++    if (!canAccessRules())
++        return Exception { ExceptionCode::SecurityError, "Not allowed to insert rule into cross-origin stylesheet"_s };
++
+     if (index > length())
+         return Exception { ExceptionCode::IndexSizeError };
+     RefPtr<StyleRuleBase> rule = CSSParser::parseRule(m_contents.get().parserContext(), m_contents.ptr(), ruleString);
+@@ -374,6 +385,9 @@ ExceptionOr<void> CSSStyleSheet::deleteRule(unsigned index)
+ 
+     ASSERT(m_childRuleCSSOMWrappers.isEmpty() || m_childRuleCSSOMWrappers.size() == m_contents->ruleCount());
+ 
++    if (!canAccessRules())
++        return Exception { ExceptionCode::SecurityError, "Not allowed to delete rule from cross-origin stylesheet"_s };
++
+     if (index >= length())
+         return Exception { ExceptionCode::IndexSizeError };
+     RuleMutationScope mutationScope(this);
+diff --git a/Source/WebCore/css/CSSStyleSheet.h b/Source/WebCore/css/CSSStyleSheet.h
+index 123d61bf54c4..e1d9b1802e20 100644
+--- a/Source/WebCore/css/CSSStyleSheet.h
++++ b/Source/WebCore/css/CSSStyleSheet.h
+@@ -66,6 +66,7 @@ public:
+         bool disabled { false };
+     };
+     static Ref<CSSStyleSheet> create(Ref<StyleSheetContents>&&, CSSImportRule* ownerRule = 0);
++    static Ref<CSSStyleSheet> createForImport(Ref<StyleSheetContents>&&, CSSImportRule&, std::optional<bool> isOriginClean);
+     static Ref<CSSStyleSheet> create(Ref<StyleSheetContents>&&, Node& ownerNode, const std::optional<bool>& isOriginClean = std::nullopt);
+     static Ref<CSSStyleSheet> createInline(Ref<StyleSheetContents>&&, Element& owner, const TextPosition& startPosition);
+     static ExceptionOr<Ref<CSSStyleSheet>> create(Document&, Init&&);
+diff --git a/Source/WebCore/css/FontFaceSet.cpp b/Source/WebCore/css/FontFaceSet.cpp
+index e98220c8b331..186f7ddb5b48 100644
+--- a/Source/WebCore/css/FontFaceSet.cpp
++++ b/Source/WebCore/css/FontFaceSet.cpp
+@@ -165,8 +165,10 @@ void FontFaceSet::load(const String& font, const String& text, LoadPromise&& pro
+         return;
+     }
+ 
+-    for (auto& face : matchingFaces)
+-        face.get().load();
++    // Loading can run script that drops the faces.
++    auto protectedFaces = matchingFaces.map([](auto& face) { return Ref { face.get() }; });
++    for (auto& face : protectedFaces)
++        face->load();
+ 
+     auto* document = dynamicDowncast<Document>(scriptExecutionContext());
+     if (document && document->quirks().shouldEnableFontLoadingAPIQuirk()) {
+diff --git a/Source/WebCore/css/StyleSheetContents.h b/Source/WebCore/css/StyleSheetContents.h
+index 464c1755d101..0030a12a5860 100644
+--- a/Source/WebCore/css/StyleSheetContents.h
++++ b/Source/WebCore/css/StyleSheetContents.h
+@@ -159,6 +159,9 @@ public:
+ 
+     friend class CSSStyleSheet;
+ 
++    bool hasResolvedNesting() const { return m_hasResolvedNesting; }
++    void setHasResolvedNesting(bool value) const { m_hasResolvedNesting = value; }
++
+ private:
+     WEBCORE_EXPORT StyleSheetContents(StyleRuleImport* ownerRule, const String& originalURL, const CSSParserContext&);
+     StyleSheetContents(const StyleSheetContents&);
+@@ -185,10 +188,13 @@ private:
+     bool m_usesStyleBasedEditability { false };
+     bool m_isMutable { false };
+ #if !defined(__arm64e__)
+-    bool m_appleHasResolvedNesting { false }; // only in Apple's 17.7.12
++    mutable bool m_hasResolvedNesting { false }; // only in Apple's 17.7.12
+ #endif
+     mutable std::optional<bool> m_hasNestingRulesCache;
+     unsigned m_inMemoryCacheCount { 0 };
++#if defined(__arm64e__)
++    mutable bool m_hasResolvedNesting { false };
++#endif
+ 
+     CSSParserContext m_parserContext;
+ 
+diff --git a/Source/WebCore/css/parser/CSSParserFastPaths.cpp b/Source/WebCore/css/parser/CSSParserFastPaths.cpp
+index 34ac7b9b2b09..8eeca611437a 100644
+--- a/Source/WebCore/css/parser/CSSParserFastPaths.cpp
++++ b/Source/WebCore/css/parser/CSSParserFastPaths.cpp
+@@ -705,6 +705,7 @@ static constexpr int kShortestValidTransformStringLength = 9; // "rotate(0)"
+ template <typename CharType>
+ static RefPtr<CSSFunctionValue> parseSimpleTransformValue(CharType*& pos, CharType* end)
+ {
++    // Also guarantees indexes up to pos[8] are safe to access below.
+     if (end - pos < kShortestValidTransformStringLength)
+         return nullptr;
+ 
+@@ -719,6 +720,11 @@ static RefPtr<CSSFunctionValue> parseSimpleTransformValue(CharType*& pos, CharTy
+         && toASCIILower(pos[8]) == 'e';
+ 
+     if (isTranslate) {
++        // Also guarantees indexes up to pos[11] are safe to access below.
++        constexpr auto shortestValidTranslateStringLength = 12; // "translate(0)"
++        if (end - pos < shortestValidTranslateStringLength)
++            return nullptr;
++
+         CSSValueID transformType;
+         unsigned expectedArgumentCount = 1;
+         unsigned argumentStart = 11;
+diff --git a/Source/WebCore/dom/DOMImplementation.cpp b/Source/WebCore/dom/DOMImplementation.cpp
+index f222e27d5a93..e7cb2a61bc7c 100644
+--- a/Source/WebCore/dom/DOMImplementation.cpp
++++ b/Source/WebCore/dom/DOMImplementation.cpp
+@@ -179,10 +179,7 @@ Ref<Document> DOMImplementation::createDocument(const String& contentType, Local
+         return ImageDocument::create(*frame, url);
+ 
+ #if ENABLE(VIDEO)
+-    MediaEngineSupportParameters parameters;
+-    parameters.type = ContentType { contentType };
+-    parameters.url = url;
+-    if (MediaPlayer::supportsType(parameters) != MediaPlayer::SupportsType::IsNotSupported)
++    if (MIMETypeRegistry::isSupportedMediaMIMEType(contentType))
+         return MediaDocument::create(frame, settings, url);
+ #endif
+ 
+diff --git a/Source/WebCore/dom/Document.cpp b/Source/WebCore/dom/Document.cpp
+index 591ac1cc7a3f..7bb6293428ff 100644
+--- a/Source/WebCore/dom/Document.cpp
++++ b/Source/WebCore/dom/Document.cpp
+@@ -3190,11 +3190,11 @@ void Document::willBeRemovedFromFrame()
+     commonTeardown();
+ 
+ #if ENABLE(TOUCH_EVENTS)
+-    if (m_touchEventTargets && m_touchEventTargets->size() && parentDocument())
++    if (m_touchEventTargets && m_touchEventTargets->computeSize() && parentDocument())
+         protectedParentDocument()->didRemoveEventTargetNode(*this);
+ #endif
+ 
+-    if (m_wheelEventTargets && m_wheelEventTargets->size() && parentDocument())
++    if (m_wheelEventTargets && m_wheelEventTargets->computeSize() && parentDocument())
+         protectedParentDocument()->didRemoveEventTargetNode(*this);
+ 
+     if (RefPtr mediaQueryMatcher = m_mediaQueryMatcher)
+@@ -7952,7 +7952,7 @@ void Document::wheelEventHandlersChanged(Node* node)
+     UNUSED_PARAM(node);
+ #endif
+ 
+-    bool haveHandlers = m_wheelEventTargets && !m_wheelEventTargets->isEmpty();
++    bool haveHandlers = m_wheelEventTargets && !m_wheelEventTargets->isEmptyIgnoringNullReferences();
+     page->chrome().client().wheelEventHandlersChanged(haveHandlers);
+ }
+ 
+@@ -7961,20 +7961,31 @@ void Document::didAddWheelEventHandler(Node& node)
+     if (!m_wheelEventTargets)
+         m_wheelEventTargets = makeUnique<EventTargetSet>();
+ 
+-    m_wheelEventTargets->add(&node);
++    m_wheelEventTargets->add(node);
+     wheelEventHandlersChanged(&node);
+ 
+     if (RefPtr frame = this->frame())
+         DebugPageOverlays::didChangeEventHandlers(*frame);
+ }
+ 
++// The 17.7 headers have no WeakHashCountedSet::removeAll().
++static bool removeAllFromSet(EventTargetSet& handlerSet, Node& node)
++{
++    auto iterator = handlerSet.find(node);
++    if (iterator == handlerSet.end())
++        return false;
++
++    iterator->value = 1;
++    return handlerSet.remove(iterator);
++}
++
+ static bool removeHandlerFromSet(EventTargetSet& handlerSet, Node& node, EventHandlerRemoval removal)
+ {
+     switch (removal) {
+     case EventHandlerRemoval::One:
+-        return handlerSet.remove(&node);
++        return handlerSet.remove(node);
+     case EventHandlerRemoval::All:
+-        return handlerSet.removeAll(&node);
++        return removeAllFromSet(handlerSet, node);
+     }
+     return false;
+ }
+@@ -7999,7 +8010,7 @@ unsigned Document::wheelEventHandlerCount() const
+         return 0;
+ 
+     unsigned count = 0;
+-    for (auto& handler : *m_wheelEventTargets)
++    for (auto handler : *m_wheelEventTargets)
+         count += handler.value;
+ 
+     return count;
+@@ -8011,7 +8022,7 @@ void Document::didAddTouchEventHandler(Node& handler)
+     if (!m_touchEventTargets)
+         m_touchEventTargets = makeUnique<EventTargetSet>();
+ 
+-    m_touchEventTargets->add(&handler);
++    m_touchEventTargets->add(handler);
+ 
+     if (RefPtr parent = parentDocument()) {
+         parent->didAddTouchEventHandler(*this);
+@@ -8042,15 +8053,15 @@ void Document::didRemoveEventTargetNode(Node& handler)
+ {
+ #if ENABLE(TOUCH_EVENTS)
+     if (m_touchEventTargets) {
+-        m_touchEventTargets->removeAll(&handler);
+-        if ((&handler == this || m_touchEventTargets->isEmpty()) && parentDocument())
++        removeAllFromSet(*m_touchEventTargets, handler);
++        if ((&handler == this || m_touchEventTargets->isEmptyIgnoringNullReferences()) && parentDocument())
+             protectedParentDocument()->didRemoveEventTargetNode(*this);
+     }
+ #endif
+ 
+     if (m_wheelEventTargets) {
+-        m_wheelEventTargets->removeAll(&handler);
+-        if ((&handler == this || m_wheelEventTargets->isEmpty()) && parentDocument())
++        removeAllFromSet(*m_wheelEventTargets, handler);
++        if ((&handler == this || m_wheelEventTargets->isEmptyIgnoringNullReferences()) && parentDocument())
+             protectedParentDocument()->didRemoveEventTargetNode(*this);
+     }
+ }
+@@ -8062,7 +8073,7 @@ unsigned Document::touchEventHandlerCount() const
+         return 0;
+ 
+     unsigned count = 0;
+-    for (auto& handler : *m_touchEventTargets)
++    for (auto handler : *m_touchEventTargets)
+         count += handler.value;
+ 
+     return count;
+@@ -8134,12 +8145,11 @@ Document::RegionFixedPair Document::absoluteRegionForEventTargets(const EventTar
+     Region targetRegion;
+     bool insideFixedPosition = false;
+ 
+-    for (auto& keyValuePair : *targets) {
+-        if (RefPtr node = keyValuePair.key) {
+-            auto targetRegionFixedPair = absoluteEventRegionForNode(*node);
+-            targetRegion.unite(targetRegionFixedPair.first);
+-            insideFixedPosition |= targetRegionFixedPair.second;
+-        }
++    for (auto keyValuePair : *targets) {
++        Ref node = keyValuePair.key;
++        auto targetRegionFixedPair = absoluteEventRegionForNode(node);
++        targetRegion.unite(targetRegionFixedPair.first);
++        insideFixedPosition |= targetRegionFixedPair.second;
+     }
+ 
+     return RegionFixedPair(targetRegion, insideFixedPosition);
+diff --git a/Source/WebCore/dom/Document.h b/Source/WebCore/dom/Document.h
+index 8102da48054e..1a1aad944eb1 100644
+--- a/Source/WebCore/dom/Document.h
++++ b/Source/WebCore/dom/Document.h
+@@ -51,7 +51,6 @@
+ #include <wtf/Deque.h>
+ #include <wtf/FixedVector.h>
+ #include <wtf/Forward.h>
+-#include <wtf/HashCountedSet.h>
+ #include <wtf/HashSet.h>
+ #include <wtf/Logger.h>
+ #include <wtf/ObjectIdentifier.h>
+@@ -59,6 +58,7 @@
+ #include <wtf/RobinHoodHashMap.h>
+ #include <wtf/TriState.h>
+ #include <wtf/UniqueRef.h>
++#include <wtf/WeakHashCountedSet.h>
+ #include <wtf/WeakHashMap.h>
+ #include <wtf/WeakHashSet.h>
+ #include <wtf/WeakListHashSet.h>
+@@ -333,7 +333,7 @@ enum class NodeListInvalidationType : uint8_t {
+ const auto numNodeListInvalidationTypes = enumToUnderlyingType(NodeListInvalidationType::InvalidateOnAnyAttrChange) + 1;
+ 
+ enum class EventHandlerRemoval : bool { One, All };
+-using EventTargetSet = HashCountedSet<Node*>;
++using EventTargetSet = WeakHashCountedSet<Node, WeakPtrImplWithEventTargetData>;
+ 
+ enum class DocumentCompatibilityMode : uint8_t {
+     NoQuirksMode = 1,
+@@ -1434,8 +1434,8 @@ public:
+     WEBCORE_EXPORT unsigned styleRecalcCount() const;
+ 
+ #if ENABLE(TOUCH_EVENTS)
+-    bool hasTouchEventHandlers() const { return m_touchEventTargets.get() ? m_touchEventTargets->size() : false; }
+-    bool touchEventTargetsContain(Node& node) const { return m_touchEventTargets ? m_touchEventTargets->contains(&node) : false; }
++    bool hasTouchEventHandlers() const { return m_touchEventTargets && m_touchEventTargets->computeSize(); }
++    bool touchEventTargetsContain(Node& node) const { return m_touchEventTargets && m_touchEventTargets->contains(node); }
+ #else
+     bool hasTouchEventHandlers() const { return false; }
+     bool touchEventTargetsContain(Node&) const { return false; }
+@@ -1469,7 +1469,7 @@ public:
+ #endif
+     }
+ 
+-    bool hasWheelEventHandlers() const { return m_wheelEventTargets.get() ? m_wheelEventTargets->size() : false; }
++    bool hasWheelEventHandlers() const { return m_wheelEventTargets && m_wheelEventTargets->computeSize(); }
+     const EventTargetSet* wheelEventTargets() const { return m_wheelEventTargets.get(); }
+ 
+     using RegionFixedPair = std::pair<Region, bool>;
+diff --git a/Source/WebCore/dom/DocumentFontLoader.cpp b/Source/WebCore/dom/DocumentFontLoader.cpp
+index be3b410b5c98..5fe2de0b87d1 100644
+--- a/Source/WebCore/dom/DocumentFontLoader.cpp
++++ b/Source/WebCore/dom/DocumentFontLoader.cpp
+@@ -96,6 +96,7 @@ void DocumentFontLoader::loadPendingFonts()
+ 
+ void DocumentFontLoader::fontLoadingTimerFired()
+ {
++    Ref protectedDocument { m_document.get() };
+     loadPendingFonts();
+ 
+     // FIXME: Use SubresourceLoader instead.
+diff --git a/Source/WebCore/dom/Element.cpp b/Source/WebCore/dom/Element.cpp
+index ef7e2cad8339..727911f5bcf6 100644
+--- a/Source/WebCore/dom/Element.cpp
++++ b/Source/WebCore/dom/Element.cpp
+@@ -2624,6 +2624,11 @@ void Element::didMoveToNewDocument(Document& oldDocument, Document& newDocument)
+             notifyAttributeChanged(classAttr, nullAtom(), getAttribute(classAttr));
+     }
+ 
++    if (UNLIKELY(isUserActionElement())) {
++        oldDocument.userActionElements().clearAllForElement(*this);
++        setUserActionElement(false);
++    }
++
+     if (UNLIKELY(isDefinedCustomElement()))
+         CustomElementReactionQueue::enqueueAdoptedCallbackIfNeeded(*this, oldDocument, newDocument);
+ 
+@@ -2885,6 +2890,7 @@ void Element::removedFromAncestor(RemovalType removalType, ContainerNode& oldPar
+         removeFromTopLayer();
+ 
+     document().userActionElements().clearAllForElement(*this);
++    setUserActionElement(false);
+ }
+ 
+ PopoverData* Element::popoverData() const
+diff --git a/Source/WebCore/dom/ProcessingInstruction.cpp b/Source/WebCore/dom/ProcessingInstruction.cpp
+index b8c4ab42f21c..8360b9350c82 100644
+--- a/Source/WebCore/dom/ProcessingInstruction.cpp
++++ b/Source/WebCore/dom/ProcessingInstruction.cpp
+@@ -193,7 +193,7 @@ void ProcessingInstruction::setCSSStyleSheet(const String& href, const URL& base
+     ASSERT(m_isCSS);
+     CSSParserContext parserContext(document, baseURL, charset);
+ 
+-    Ref cssSheet = CSSStyleSheet::create(StyleSheetContents::create(href, parserContext), *this);
++    Ref cssSheet = CSSStyleSheet::create(StyleSheetContents::create(href, parserContext), *this, sheet->isCORSSameOrigin());
+     cssSheet->setDisabled(m_alternate);
+     cssSheet->setTitle(m_title);
+     cssSheet->setMediaQueries(MQ::MediaQueryParser::parse(m_media, MediaQueryParserContext(document)));
+diff --git a/Source/WebCore/dom/UserActionElementSet.cpp b/Source/WebCore/dom/UserActionElementSet.cpp
+index b4595464d420..bcb57ae9e838 100644
+--- a/Source/WebCore/dom/UserActionElementSet.cpp
++++ b/Source/WebCore/dom/UserActionElementSet.cpp
+@@ -44,7 +44,8 @@ bool UserActionElementSet::hasFlag(const Element& element, Flag flag) const
+     // Caller has the responsibility to check isUserActionElement before calling this.
+     ASSERT(element.isUserActionElement());
+ 
+-    return m_elements.get(&const_cast<Element&>(element)).contains(flag);
++    auto iterator = m_elements.find(&const_cast<Element&>(element));
++    return iterator != m_elements.end() && iterator->value.contains(flag);
+ }
+ 
+ void UserActionElementSet::clearFlags(Element& element, OptionSet<Flag> flags)
+@@ -55,7 +56,9 @@ void UserActionElementSet::clearFlags(Element& element, OptionSet<Flag> flags)
+         return;
+ 
+     auto iterator = m_elements.find(&element);
+-    ASSERT(iterator != m_elements.end());
++    if (iterator == m_elements.end())
++        return;
++
+     auto updatedFlags = iterator->value - flags;
+     if (updatedFlags.isEmpty()) {
+         element.setUserActionElement(false);
+diff --git a/Source/WebCore/html/HTMLCanvasElement.cpp b/Source/WebCore/html/HTMLCanvasElement.cpp
+index 84ced444c216..d13c964db0b8 100644
+--- a/Source/WebCore/html/HTMLCanvasElement.cpp
++++ b/Source/WebCore/html/HTMLCanvasElement.cpp
+@@ -225,7 +225,7 @@ void HTMLCanvasElement::setSize(const IntSize& newSize)
+ 
+ ExceptionOr<std::optional<RenderingContext>> HTMLCanvasElement::getContext(JSC::JSGlobalObject& state, const String& contextId, FixedVector<JSC::Strong<JSC::Unknown>>&& arguments)
+ {
+-    if (m_context) {
++    auto existingContext = [&]() -> ExceptionOr<std::optional<RenderingContext>> {
+         if (m_context->isPlaceholder())
+             return Exception { ExceptionCode::InvalidStateError };
+ 
+@@ -262,13 +262,20 @@ ExceptionOr<std::optional<RenderingContext>> HTMLCanvasElement::getContext(JSC::
+ 
+         ASSERT_NOT_REACHED();
+         return std::optional<RenderingContext> { std::nullopt };
+-    }
++    };
++
++    if (m_context)
++        return existingContext();
+ 
+     if (is2dType(contextId)) {
+         auto scope = DECLARE_THROW_SCOPE(state.vm());
+         auto settings = convert<IDLDictionary<CanvasRenderingContext2DSettings>>(state, arguments.isEmpty() ? JSC::jsUndefined() : (arguments[0].isObject() ? arguments[0].get() : JSC::jsNull()));
+         RETURN_IF_EXCEPTION(scope, Exception { ExceptionCode::ExistingExceptionError });
+ 
++        // The conversion can run script, which may have created a context already.
++        if (m_context)
++            return existingContext();
++
+         auto context = createContext2d(contextId, WTFMove(settings));
+         if (!context)
+             return std::optional<RenderingContext> { std::nullopt };
+@@ -280,6 +287,10 @@ ExceptionOr<std::optional<RenderingContext>> HTMLCanvasElement::getContext(JSC::
+         auto settings = convert<IDLDictionary<ImageBitmapRenderingContextSettings>>(state, arguments.isEmpty() ? JSC::jsUndefined() : (arguments[0].isObject() ? arguments[0].get() : JSC::jsNull()));
+         RETURN_IF_EXCEPTION(scope, Exception { ExceptionCode::ExistingExceptionError });
+ 
++        // The conversion can run script, which may have created a context already.
++        if (m_context)
++            return existingContext();
++
+         auto context = createContextBitmapRenderer(contextId, WTFMove(settings));
+         if (!context)
+             return std::optional<RenderingContext> { std::nullopt };
+@@ -292,6 +303,10 @@ ExceptionOr<std::optional<RenderingContext>> HTMLCanvasElement::getContext(JSC::
+         auto attributes = convert<IDLDictionary<WebGLContextAttributes>>(state, arguments.isEmpty() ? JSC::jsUndefined() : (arguments[0].isObject() ? arguments[0].get() : JSC::jsNull()));
+         RETURN_IF_EXCEPTION(scope, Exception { ExceptionCode::ExistingExceptionError });
+ 
++        // The conversion can run script, which may have created a context already.
++        if (m_context)
++            return existingContext();
++
+         auto context = createContextWebGL(toWebGLVersion(contextId), WTFMove(attributes));
+         if (!context)
+             return std::optional<RenderingContext> { std::nullopt };
+diff --git a/Source/WebCore/html/HTMLLinkElement.cpp b/Source/WebCore/html/HTMLLinkElement.cpp
+index 632d681f235d..d009f18f02df 100644
+--- a/Source/WebCore/html/HTMLLinkElement.cpp
++++ b/Source/WebCore/html/HTMLLinkElement.cpp
+@@ -424,17 +424,12 @@ void HTMLLinkElement::finishParsingChildren()
+ 
+ void HTMLLinkElement::initializeStyleSheet(Ref<StyleSheetContents>&& styleSheet, const CachedCSSStyleSheet& cachedStyleSheet, MediaQueryParserContext context)
+ {
+-    // FIXME: originClean should be turned to false except if fetch mode is CORS.
+-    std::optional<bool> originClean;
+-    if (cachedStyleSheet.options().mode == FetchOptions::Mode::Cors)
+-        originClean = cachedStyleSheet.isCORSSameOrigin();
+-
+     if (m_sheet) {
+         ASSERT(m_sheet->ownerNode() == this);
+         m_sheet->clearOwnerNode();
+     }
+ 
+-    m_sheet = CSSStyleSheet::create(WTFMove(styleSheet), *this, originClean);
++    m_sheet = CSSStyleSheet::create(WTFMove(styleSheet), *this, cachedStyleSheet.isCORSSameOrigin());
+     m_sheet->setMediaQueries(MQ::MediaQueryParser::parse(m_media, context));
+     if (!isInShadowTree())
+         m_sheet->setTitle(title());
+diff --git a/Source/WebCore/html/OffscreenCanvas.cpp b/Source/WebCore/html/OffscreenCanvas.cpp
+index 60c48f384d29..33470858da1e 100644
+--- a/Source/WebCore/html/OffscreenCanvas.cpp
++++ b/Source/WebCore/html/OffscreenCanvas.cpp
+@@ -226,7 +226,10 @@ ExceptionOr<std::optional<OffscreenRenderingContext>> OffscreenCanvas::getContex
+             auto scope = DECLARE_THROW_SCOPE(state.vm());
+             auto settings = convert<IDLDictionary<CanvasRenderingContext2DSettings>>(state, arguments.isEmpty() ? JSC::jsUndefined() : (arguments[0].isObject() ? arguments[0].get() : JSC::jsNull()));
+             RETURN_IF_EXCEPTION(scope, Exception { ExceptionCode::ExistingExceptionError });
+-            m_context = OffscreenCanvasRenderingContext2D::create(*this, WTFMove(settings));
++            if (m_detached)
++                return Exception { ExceptionCode::InvalidStateError };
++            if (!m_context)
++                m_context = OffscreenCanvasRenderingContext2D::create(*this, WTFMove(settings));
+         }
+         if (RefPtr context = dynamicDowncast<OffscreenCanvasRenderingContext2D>(m_context.get()))
+             return { { WTFMove(context) } };
+@@ -237,8 +240,12 @@ ExceptionOr<std::optional<OffscreenRenderingContext>> OffscreenCanvas::getContex
+             auto scope = DECLARE_THROW_SCOPE(state.vm());
+             auto settings = convert<IDLDictionary<ImageBitmapRenderingContextSettings>>(state, arguments.isEmpty() ? JSC::jsUndefined() : (arguments[0].isObject() ? arguments[0].get() : JSC::jsNull()));
+             RETURN_IF_EXCEPTION(scope, Exception { ExceptionCode::ExistingExceptionError });
+-            m_context = ImageBitmapRenderingContext::create(*this, WTFMove(settings));
+-            downcast<ImageBitmapRenderingContext>(m_context.get())->transferFromImageBitmap(nullptr);
++            if (m_detached)
++                return Exception { ExceptionCode::InvalidStateError };
++            if (!m_context) {
++                m_context = ImageBitmapRenderingContext::create(*this, WTFMove(settings));
++                downcast<ImageBitmapRenderingContext>(m_context.get())->transferFromImageBitmap(nullptr);
++            }
+         }
+         if (RefPtr context = dynamicDowncast<ImageBitmapRenderingContext>(m_context.get()))
+             return { { WTFMove(context) } };
+@@ -264,8 +271,10 @@ ExceptionOr<std::optional<OffscreenRenderingContext>> OffscreenCanvas::getContex
+             auto scope = DECLARE_THROW_SCOPE(state.vm());
+             auto attributes = convert<IDLDictionary<WebGLContextAttributes>>(state, arguments.isEmpty() ? JSC::jsUndefined() : (arguments[0].isObject() ? arguments[0].get() : JSC::jsNull()));
+             RETURN_IF_EXCEPTION(scope, Exception { ExceptionCode::ExistingExceptionError });
++            if (m_detached)
++                return Exception { ExceptionCode::InvalidStateError };
+             auto* scriptExecutionContext = this->scriptExecutionContext();
+-            if (shouldEnableWebGL(scriptExecutionContext->settingsValues(), is<WorkerGlobalScope>(scriptExecutionContext)))
++            if (!m_context && scriptExecutionContext && shouldEnableWebGL(scriptExecutionContext->settingsValues(), is<WorkerGlobalScope>(scriptExecutionContext)))
+                 m_context = WebGLRenderingContextBase::create(*this, attributes, webGLVersion);
+         }
+         if (webGLVersion == WebGLVersion::WebGL1) {
+@@ -468,6 +477,10 @@ void OffscreenCanvas::pushBufferToPlaceholder()
+         if (RefPtr canvas = placeholderData->canvas.get()) {
+             if (placeholderData->pendingCommitBuffer) {
+                 auto imageBuffer = SerializedImageBuffer::sinkIntoImageBuffer(WTFMove(placeholderData->pendingCommitBuffer), canvas->document().graphicsClient());
++                if (placeholderData->pendingCommitBufferIsOriginClean)
++                    canvas->setOriginClean();
++                else
++                    canvas->setOriginTainted();
+                 canvas->setImageBufferAndMarkDirty(WTFMove(imageBuffer));
+             }
+         }
+@@ -494,8 +507,10 @@ void OffscreenCanvas::commitToPlaceholderCanvas()
+ 
+     Locker locker { m_placeholderData->bufferLock };
+     bool shouldPushBuffer = !m_placeholderData->pendingCommitBuffer;
+-    if (auto clone = imageBuffer->clone())
++    if (auto clone = imageBuffer->clone()) {
+         m_placeholderData->pendingCommitBuffer = ImageBuffer::sinkIntoSerializedImageBuffer(WTFMove(clone));
++        m_placeholderData->pendingCommitBufferIsOriginClean = originClean();
++    }
+     if (m_placeholderData->pendingCommitBuffer && shouldPushBuffer)
+         pushBufferToPlaceholder();
+ }
+diff --git a/Source/WebCore/html/OffscreenCanvas.h b/Source/WebCore/html/OffscreenCanvas.h
+index 46a724f631ff..ceedecf89146 100644
+--- a/Source/WebCore/html/OffscreenCanvas.h
++++ b/Source/WebCore/html/OffscreenCanvas.h
+@@ -207,6 +207,7 @@ private:
+         RefPtr<ImageBufferPipe::Source> bufferPipeSource;
+         std::unique_ptr<SerializedImageBuffer> pendingCommitBuffer;
+         mutable Lock bufferLock;
++        bool pendingCommitBufferIsOriginClean { true }; // fits in the padding, the size stays the same
+     };
+ 
+     RefPtr<PlaceholderData> m_placeholderData;
+diff --git a/Source/WebCore/html/TextFieldInputType.cpp b/Source/WebCore/html/TextFieldInputType.cpp
+index 69c10bc051d6..2cb534b92bfc 100644
+--- a/Source/WebCore/html/TextFieldInputType.cpp
++++ b/Source/WebCore/html/TextFieldInputType.cpp
+@@ -83,6 +83,10 @@ TextFieldInputType::TextFieldInputType(Type type, HTMLInputElement& element)
+ 
+ TextFieldInputType::~TextFieldInputType()
+ {
++    if (RefPtr autoFillButton = static_cast<AutoFillButtonElement*>(m_autoFillButton.get()))
++        autoFillButton->removeOwner();
++    if (RefPtr dataListDropdownIndicator = m_dataListDropdownIndicator)
++        dataListDropdownIndicator->removeOwner();
+ #if ENABLE(DATALIST_ELEMENT)
+     closeSuggestions();
+ #endif
+@@ -427,8 +431,12 @@ void TextFieldInputType::removeShadowSubtree()
+         m_innerSpinButton->removeSpinButtonOwner();
+     m_innerSpinButton = nullptr;
+     m_capsLockIndicator = nullptr;
++    if (RefPtr autoFillButton = static_cast<AutoFillButtonElement*>(m_autoFillButton.get()))
++        autoFillButton->removeOwner();
+     m_autoFillButton = nullptr;
+ #if ENABLE(DATALIST_ELEMENT)
++    if (RefPtr dataListDropdownIndicator = m_dataListDropdownIndicator)
++        dataListDropdownIndicator->removeOwner();
+     m_dataListDropdownIndicator = nullptr;
+ #endif
+     m_container = nullptr;
+@@ -920,6 +928,10 @@ HTMLElement* TextFieldInputType::dataListButtonElement() const
+ 
+ void TextFieldInputType::dataListButtonElementWasClicked()
+ {
++    if (!element())
++        return;
++
++    Ref protectedThis { *this };
+     Ref<HTMLInputElement> input(*element());
+     if (input->list()) {
+         m_isFocusingWithDataListDropdown = true;
+diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
+index dd83d9a6c3d6..0d7f55bea208 100644
+--- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
++++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
+@@ -2681,7 +2681,8 @@ void CanvasRenderingContext2DBase::drawText(const String& text, double x, double
+ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, double x, double y, bool fill, std::optional<double> maxWidth)
+ {
+     auto* c = drawingContext();
+-    auto& fontProxy = *this->fontProxy();
++    // Loading a font can run script that changes the state stack, so nothing in it may be referenced below.
++    FontProxy fontProxy = *this->fontProxy();
+     const auto& fontMetrics = fontProxy.metricsOfPrimaryFont();
+ 
+     // FIXME: Need to turn off font smoothing.
+@@ -2699,7 +2700,7 @@ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, dou
+         inflateStrokeRect(textRect);
+ 
+ #if USE(CG)
+-    const CanvasStyle& drawStyle = fill ? state().fillStyle : state().strokeStyle;
++    const CanvasStyle drawStyle = fill ? state().fillStyle : state().strokeStyle;
+     if (drawStyle.canvasGradient() || drawStyle.canvasPattern()) {
+         IntRect maskRect = enclosingIntRect(textRect);
+ 
+@@ -2801,7 +2802,7 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
+ {
+     Ref<TextMetrics> metrics = TextMetrics::create();
+ 
+-    auto& font = *fontProxy();
++    FontProxy font = *fontProxy();
+     auto& fontMetrics = font.metricsOfPrimaryFont();
+ 
+     GlyphOverflow glyphOverflow;
+diff --git a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
+index 25c098462056..cd21521bea99 100644
+--- a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
++++ b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
+@@ -505,8 +505,11 @@ void WebGLRenderingContextBase::initializeNewContext(Ref<GraphicsContextGL> cont
+     if (!wasActive)
+         addActiveContext(*this);
+     addActivityStateChangeObserverIfNecessary();
+-    initializeContextState();
+-    initializeDefaultObjects();
++    {
++        Locker locker { objectGraphLock() };
++        initializeContextState();
++        initializeDefaultObjects();
++    }
+     // Next calls will receive the context lost callback.
+     m_context->setClient(this);
+ }
+diff --git a/Source/WebCore/html/shadow/AutoFillButtonElement.cpp b/Source/WebCore/html/shadow/AutoFillButtonElement.cpp
+index 5553a58e9fa5..d5e4d1abcd53 100644
+--- a/Source/WebCore/html/shadow/AutoFillButtonElement.cpp
++++ b/Source/WebCore/html/shadow/AutoFillButtonElement.cpp
+@@ -46,7 +46,7 @@ Ref<AutoFillButtonElement> AutoFillButtonElement::create(Document& document, Aut
+ 
+ AutoFillButtonElement::AutoFillButtonElement(Document& document, AutoFillButtonOwner& owner)
+     : HTMLDivElement(divTag, document)
+-    , m_owner(owner)
++    , m_owner(&owner)
+ {
+ }
+ 
+@@ -60,7 +60,8 @@ void AutoFillButtonElement::defaultEventHandler(Event& event)
+     }
+ 
+     if (mouseEvent->type() == eventNames().clickEvent) {
+-        m_owner.autoFillButtonElementWasClicked();
++        if (m_owner)
++            m_owner->autoFillButtonElementWasClicked();
+         event.setDefaultHandled();
+     }
+ 
+diff --git a/Source/WebCore/html/shadow/AutoFillButtonElement.h b/Source/WebCore/html/shadow/AutoFillButtonElement.h
+index a7a4f41a9c8d..e896825c034e 100644
+--- a/Source/WebCore/html/shadow/AutoFillButtonElement.h
++++ b/Source/WebCore/html/shadow/AutoFillButtonElement.h
+@@ -42,12 +42,14 @@ public:
+ 
+     static Ref<AutoFillButtonElement> create(Document&, AutoFillButtonOwner&);
+ 
++    void removeOwner() { m_owner = nullptr; }
++
+ private:
+     explicit AutoFillButtonElement(Document&, AutoFillButtonOwner&);
+ 
+     void defaultEventHandler(Event&) override;
+ 
+-    AutoFillButtonOwner& m_owner;
++    AutoFillButtonOwner* m_owner;
+ };
+ 
+ } // namespace WebCore
+diff --git a/Source/WebCore/html/shadow/DataListButtonElement.cpp b/Source/WebCore/html/shadow/DataListButtonElement.cpp
+index 7d826b6f8770..4426ab1b54d2 100644
+--- a/Source/WebCore/html/shadow/DataListButtonElement.cpp
++++ b/Source/WebCore/html/shadow/DataListButtonElement.cpp
+@@ -47,7 +47,7 @@ Ref<DataListButtonElement> DataListButtonElement::create(Document& document, Dat
+ 
+ DataListButtonElement::DataListButtonElement(Document& document, DataListButtonOwner& owner)
+     : HTMLDivElement(divTag, document)
+-    , m_owner(owner)
++    , m_owner(&owner)
+ {
+ }
+ 
+@@ -63,7 +63,8 @@ void DataListButtonElement::defaultEventHandler(Event& event)
+     }
+ 
+     if (mouseEvent->type() == eventNames().clickEvent) {
+-        m_owner.dataListButtonElementWasClicked();
++        if (m_owner)
++            m_owner->dataListButtonElementWasClicked();
+         event.setDefaultHandled();
+     }
+ 
+diff --git a/Source/WebCore/html/shadow/DataListButtonElement.h b/Source/WebCore/html/shadow/DataListButtonElement.h
+index fd95864ab7b1..1be3c90e565e 100644
+--- a/Source/WebCore/html/shadow/DataListButtonElement.h
++++ b/Source/WebCore/html/shadow/DataListButtonElement.h
+@@ -46,12 +46,14 @@ public:
+ 
+     static Ref<DataListButtonElement> create(Document&, DataListButtonOwner&);
+ 
++    void removeOwner() { m_owner = nullptr; }
++
+ private:
+     explicit DataListButtonElement(Document&, DataListButtonOwner&);
+ 
+     void defaultEventHandler(Event&) override;
+ 
+-    DataListButtonOwner& m_owner;
++    DataListButtonOwner* m_owner;
+ };
+ 
+ } // namespace WebCore
+diff --git a/Source/WebCore/inspector/agents/InspectorAnimationAgent.cpp b/Source/WebCore/inspector/agents/InspectorAnimationAgent.cpp
+index a364d2acb4ea..fa7cf963733d 100644
+--- a/Source/WebCore/inspector/agents/InspectorAnimationAgent.cpp
++++ b/Source/WebCore/inspector/agents/InspectorAnimationAgent.cpp
+@@ -320,7 +320,11 @@ Inspector::Protocol::ErrorStringOr<Ref<Inspector::Protocol::Runtime::RemoteObjec
+     if (!animation)
+         return makeUnexpected(errorString);
+ 
+-    auto* state = animation->scriptExecutionContext()->globalObject();
++    RefPtr scriptExecutionContext = animation->scriptExecutionContext();
++    if (!scriptExecutionContext)
++        return makeUnexpected("Animation is detached from context"_s);
++
++    auto* state = scriptExecutionContext->globalObject();
+     auto injectedScript = m_injectedScriptManager.injectedScriptFor(state);
+     ASSERT(!injectedScript.hasNoValue());
+ 
+diff --git a/Source/WebCore/loader/DocumentLoader.cpp b/Source/WebCore/loader/DocumentLoader.cpp
+index e533829494b8..7d1ed417311b 100644
+--- a/Source/WebCore/loader/DocumentLoader.cpp
++++ b/Source/WebCore/loader/DocumentLoader.cpp
+@@ -1148,6 +1148,12 @@ void DocumentLoader::continueAfterContentPolicy(PolicyAction policy)
+             return;
+         }
+ 
++        if (disallowDataRequest()) {
++            frameLoader()->policyChecker().cannotShowMIMEType(m_response);
++            stopLoadingForPolicyChange();
++            return;
++        }
++
+         if (ResourceLoader* mainResourceLoader = this->mainResourceLoader())
+             InspectorInstrumentation::continueWithPolicyDownload(*m_frame, mainResourceLoader->identifier(), *this, m_response);
+ 
+diff --git a/Source/WebCore/loader/DocumentWriter.cpp b/Source/WebCore/loader/DocumentWriter.cpp
+index 207708628c7d..20499e681de3 100644
+--- a/Source/WebCore/loader/DocumentWriter.cpp
++++ b/Source/WebCore/loader/DocumentWriter.cpp
+@@ -222,7 +222,7 @@ bool DocumentWriter::begin(const URL& urlReference, bool dispatch, Document* own
+         // https://html.spec.whatwg.org/multipage/origin.html#determining-navigation-params-policy-container
+         RefPtr currentHistoryItem = frameLoader->history().currentItem();
+ 
+-        if (currentHistoryItem && currentHistoryItem->policyContainer()) {
++        if (triggeringAction && triggeringAction->type() == NavigationType::BackForward && currentHistoryItem && currentHistoryItem->policyContainer()) {
+             const auto& policyContainerFromHistory = currentHistoryItem->policyContainer();
+             ASSERT(policyContainerFromHistory);
+             document->inheritPolicyContainerFrom(*policyContainerFromHistory);
+diff --git a/Source/WebCore/loader/FrameLoader.cpp b/Source/WebCore/loader/FrameLoader.cpp
+index 1c2a8e9aff8d..8b91545f5b20 100644
+--- a/Source/WebCore/loader/FrameLoader.cpp
++++ b/Source/WebCore/loader/FrameLoader.cpp
+@@ -1223,7 +1223,12 @@ void FrameLoader::setFirstPartyForCookies(const URL& url)
+         RefPtr localFrame = dynamicDowncast<LocalFrame>(*frame);
+         if (!localFrame)
+             continue;
+-        if (SecurityPolicy::shouldInheritSecurityOriginFromOwner(localFrame->document()->url()) || registrableDomain.matches(localFrame->document()->url()))
++        if (SecurityPolicy::shouldInheritSecurityOriginFromOwner(localFrame->document()->url())) {
++            if (RefPtr parent = dynamicDowncast<LocalFrame>(localFrame->tree().parent()))
++                localFrame->protectedDocument()->setSiteForCookies(parent->document()->siteForCookies());
++            else
++                localFrame->protectedDocument()->setSiteForCookies(url);
++        } else if (registrableDomain.matches(localFrame->document()->url()))
+             localFrame->protectedDocument()->setSiteForCookies(url);
+     }
+ }
+@@ -1632,7 +1637,8 @@ void FrameLoader::load(FrameLoadRequest&& request)
+     loader->setIsRequestFromClientOrUserInput(request.isRequestFromClientOrUserInput());
+     loader->setIsContinuingLoadAfterProvisionalLoadStarted(request.shouldTreatAsContinuingLoad() == ShouldTreatAsContinuingLoad::YesAfterProvisionalLoadStarted);
+     loader->setOriginatorAdvancedPrivacyProtections(request.advancedPrivacyProtections());
+-    addSameSiteInfoToRequestIfNeeded(loader->request());
++    Ref initiator = request.requester();
++    addSameSiteInfoToRequestIfNeeded(loader->request(), SecurityPolicy::shouldInheritSecurityOriginFromOwner(initiator->url()) ? nullptr : initiator.ptr());
+     applyShouldOpenExternalURLsPolicyToNewDocumentLoader(protectedFrame(), loader, request);
+ 
+     if (request.shouldTreatAsContinuingLoad() != ShouldTreatAsContinuingLoad::No) {
+@@ -4485,7 +4491,8 @@ RefPtr<Frame> createWindow(LocalFrame& openerFrame, LocalFrame& lookupFrame, Fra
+     if (!request.frameName().isEmpty() && !isBlankTargetFrameName(request.frameName())) {
+         if (RefPtr frame = lookupFrame.loader().findFrameForNavigation(request.frameName(), openerFrame.document())) {
+             if (!isSelfTargetFrameName(request.frameName())) {
+-                if (RefPtr page = frame->page(); page && isInVisibleAndActivePage(openerFrame))
++                RefPtr openerWindow = openerFrame.window();
++                if (RefPtr page = frame->page(); page && isInVisibleAndActivePage(openerFrame) && openerWindow && openerWindow->hasTransientActivation())
+                     page->chrome().focus();
+             }
+             return frame;
+diff --git a/Source/WebCore/loader/MediaResourceLoader.cpp b/Source/WebCore/loader/MediaResourceLoader.cpp
+index 75506726384f..ccbc58c2102a 100644
+--- a/Source/WebCore/loader/MediaResourceLoader.cpp
++++ b/Source/WebCore/loader/MediaResourceLoader.cpp
+@@ -115,6 +115,10 @@ RefPtr<PlatformMediaResource> MediaResourceLoader::requestResource(ResourceReque
+         cachingPolicy };
+     loaderOptions.sameOriginDataURLFlag = SameOriginDataURLFlag::Set;
+     loaderOptions.destination = m_destination;
++    if (!m_wasMainResourceLoaded)
++        m_wasMainResourceLoaded = true;
++    else if (m_crossOriginMode.isNull() && !m_document->securityOrigin().isSameOriginAs(SecurityOrigin::create(request.url())))
++        loaderOptions.loadedFromOpaqueSource = LoadedFromOpaqueSource::Yes;
+     auto cachedRequest = createPotentialAccessControlRequest(WTFMove(request), WTFMove(loaderOptions), *m_document, m_crossOriginMode);
+     if (m_element)
+         cachedRequest.setInitiator(*m_element);
+diff --git a/Source/WebCore/loader/MediaResourceLoader.h b/Source/WebCore/loader/MediaResourceLoader.h
+index 0f4a4dfef272..76bef22d3688 100644
+--- a/Source/WebCore/loader/MediaResourceLoader.h
++++ b/Source/WebCore/loader/MediaResourceLoader.h
+@@ -71,6 +71,7 @@ private:
+     HashSet<MediaResource*> m_resources;
+     Vector<ResourceResponse> m_responsesForTesting;
+     FetchOptions::Destination m_destination;
++    bool m_wasMainResourceLoaded { false }; // fits in the padding, the size stays the same
+ };
+ 
+ class MediaResource : public PlatformMediaResource, CachedRawResourceClient {
+diff --git a/Source/WebCore/loader/PingLoader.cpp b/Source/WebCore/loader/PingLoader.cpp
+index bbfdf0b831d6..a84d96283973 100644
+--- a/Source/WebCore/loader/PingLoader.cpp
++++ b/Source/WebCore/loader/PingLoader.cpp
+@@ -133,6 +133,8 @@ void PingLoader::sendPing(LocalFrame& frame, const URL& pingURL, const URL& dest
+ #endif
+ 
+     Ref document = *frame.document();
++    if (!document->checkedContentSecurityPolicy()->allowConnectToSource(pingURL))
++        return;
+     document->checkedContentSecurityPolicy()->upgradeInsecureRequestIfNeeded(request, ContentSecurityPolicy::InsecureRequestType::Load);
+ 
+     request.setHTTPMethod("POST"_s);
+diff --git a/Source/WebCore/page/LocalFrameView.cpp b/Source/WebCore/page/LocalFrameView.cpp
+index 101b8cee15d8..d06f7fd90fbc 100644
+--- a/Source/WebCore/page/LocalFrameView.cpp
++++ b/Source/WebCore/page/LocalFrameView.cpp
+@@ -559,7 +559,7 @@ void LocalFrameView::setContentsSize(const IntSize& size)
+     ScrollView::setContentsSize(size);
+     contentsResized();
+ 
+-    Page* page = m_frame->page();
++    RefPtr page = m_frame->page();
+     if (!page)
+         return;
+ 
+diff --git a/Source/WebCore/page/UserMessageHandler.cpp b/Source/WebCore/page/UserMessageHandler.cpp
+index 1efcc11e699c..e261e10cce50 100644
+--- a/Source/WebCore/page/UserMessageHandler.cpp
++++ b/Source/WebCore/page/UserMessageHandler.cpp
+@@ -30,6 +30,7 @@
+ 
+ #include "JSDOMPromiseDeferred.h"
+ #include "LocalFrame.h"
++#include "SecurityOrigin.h"
+ #include "SerializedScriptValue.h"
+ #include <JavaScriptCore/JSCJSValue.h>
+ 
+@@ -43,6 +44,15 @@ UserMessageHandler::UserMessageHandler(LocalFrame& frame, UserMessageHandlerDesc
+ 
+ UserMessageHandler::~UserMessageHandler() = default;
+ 
++static bool isCalledFromOriginOfFrame(DeferredPromise& promise, LocalFrame* frame)
++{
++    auto* globalObject = promise.globalObject();
++    RefPtr document = frame ? frame->document() : nullptr;
++    RefPtr context = globalObject ? globalObject->scriptExecutionContext() : nullptr;
++    RefPtr callerOrigin = context ? context->securityOrigin() : nullptr;
++    return document && callerOrigin && callerOrigin->isSameOriginAs(document->securityOrigin());
++}
++
+ ExceptionOr<void> UserMessageHandler::postMessage(RefPtr<SerializedScriptValue>&& value, Ref<DeferredPromise>&& promise)
+ {
+     // Check to see if the descriptor has been removed. This can happen if the host application has
+@@ -52,6 +62,12 @@ ExceptionOr<void> UserMessageHandler::postMessage(RefPtr<SerializedScriptValue>&
+         return Exception { ExceptionCode::InvalidAccessError };
+     }
+ 
++    // The frame can have moved to another origin since the page got hold of this object.
++    if (!isCalledFromOriginOfFrame(promise.get(), frame())) {
++        promise->reject(Exception { ExceptionCode::InvalidAccessError, "Failed same-origin check."_s });
++        return Exception { ExceptionCode::InvalidAccessError };
++    }
++
+     m_descriptor->didPostMessage(*this, value.get(), [promise = WTFMove(promise)](SerializedScriptValue* result, const String& errorMessage) {
+         auto* globalObject = promise->globalObject();
+         if (!globalObject)
+diff --git a/Source/WebCore/page/csp/ContentSecurityPolicyResponseHeaders.cpp b/Source/WebCore/page/csp/ContentSecurityPolicyResponseHeaders.cpp
+index 408c21523f36..096f06c603c1 100644
+--- a/Source/WebCore/page/csp/ContentSecurityPolicyResponseHeaders.cpp
++++ b/Source/WebCore/page/csp/ContentSecurityPolicyResponseHeaders.cpp
+@@ -66,10 +66,10 @@ void ContentSecurityPolicyResponseHeaders::addPolicyHeadersTo(ResourceResponse&
+     for (const auto& header : m_headers) {
+         switch (header.second) {
+         case ContentSecurityPolicyHeaderType::Enforce:
+-            response.setHTTPHeaderField(HTTPHeaderName::ContentSecurityPolicy, header.first);
++            response.addHTTPHeaderField(HTTPHeaderName::ContentSecurityPolicy, header.first);
+             break;
+         case ContentSecurityPolicyHeaderType::Report:
+-            response.setHTTPHeaderField(HTTPHeaderName::ContentSecurityPolicyReportOnly, header.first);
++            response.addHTTPHeaderField(HTTPHeaderName::ContentSecurityPolicyReportOnly, header.first);
+             break;
+         }
+     }
+diff --git a/Source/WebCore/page/csp/ContentSecurityPolicySource.cpp b/Source/WebCore/page/csp/ContentSecurityPolicySource.cpp
+index 7742a559926c..21316bd53503 100644
+--- a/Source/WebCore/page/csp/ContentSecurityPolicySource.cpp
++++ b/Source/WebCore/page/csp/ContentSecurityPolicySource.cpp
+@@ -106,12 +106,27 @@ bool ContentSecurityPolicySource::pathMatches(const URL& url) const
+     if (m_path.isEmpty())
+         return true;
+ 
+-    auto path = PAL::decodeURLEscapeSequences(url.path());
++    // https://www.w3.org/TR/CSP3/#match-paths
++    auto urlPath = url.path();
++    if (m_path == "/"_s && urlPath.isEmpty())
++        return true;
++
++    bool exactMatch = !m_path.endsWith('/');
++    auto policyParts = m_path.splitAllowingEmptyEntries('/');
++    auto urlParts = urlPath.toString().splitAllowingEmptyEntries('/');
++
++    if (policyParts.size() > urlParts.size() || (exactMatch && policyParts.size() != urlParts.size()))
++        return false;
++
++    if (!exactMatch)
++        policyParts.removeLast();
+ 
+-    if (m_path.endsWith('/'))
+-        return path.startsWith(m_path);
++    for (unsigned i = 0; i < policyParts.size(); ++i) {
++        if (PAL::decodeURLEscapeSequences(policyParts[i]) != PAL::decodeURLEscapeSequences(urlParts[i]))
++            return false;
++    }
+ 
+-    return path == m_path;
++    return true;
+ }
+ 
+ bool ContentSecurityPolicySource::portMatches(const URL& url) const
+diff --git a/Source/WebCore/page/csp/ContentSecurityPolicySourceList.cpp b/Source/WebCore/page/csp/ContentSecurityPolicySourceList.cpp
+index 08317b2fa044..a229adcef74d 100644
+--- a/Source/WebCore/page/csp/ContentSecurityPolicySourceList.cpp
++++ b/Source/WebCore/page/csp/ContentSecurityPolicySourceList.cpp
+@@ -526,7 +526,7 @@ template<typename CharacterType> String ContentSecurityPolicySourceList::parsePa
+     ASSERT(buffer.position() <= buffer.end());
+     ASSERT(buffer.atEnd() || (*buffer == '#' || *buffer == '?'));
+ 
+-    return PAL::decodeURLEscapeSequences(StringView(begin, buffer.position() - begin));
++    return String(begin, buffer.position() - begin);
+ }
+ 
+ // port              = ":" ( 1*DIGIT / "*" )
+diff --git a/Source/WebCore/platform/MIMETypeRegistry.cpp b/Source/WebCore/platform/MIMETypeRegistry.cpp
+index eecf54246ea4..48aaa7b7e1d4 100644
+--- a/Source/WebCore/platform/MIMETypeRegistry.cpp
++++ b/Source/WebCore/platform/MIMETypeRegistry.cpp
+@@ -574,6 +574,9 @@ bool MIMETypeRegistry::isSupportedMediaMIMEType(const String& mimeType)
+ {
+     if (mimeType.isEmpty())
+         return false;
++    auto lowercaseType = mimeType.convertToASCIILowercase();
++    if (!lowercaseType.startsWith("video/"_s) && !lowercaseType.startsWith("audio/"_s) && !lowercaseType.startsWith("application/"_s))
++        return false;
+     return supportedMediaMIMETypes().contains(mimeType);
+ }
+ 
+diff --git a/Source/WebCore/platform/audio/AudioResamplerKernel.cpp b/Source/WebCore/platform/audio/AudioResamplerKernel.cpp
+index ed8252392d53..dab0e9571375 100644
+--- a/Source/WebCore/platform/audio/AudioResamplerKernel.cpp
++++ b/Source/WebCore/platform/audio/AudioResamplerKernel.cpp
+@@ -55,6 +55,9 @@ float* AudioResamplerKernel::getSourcePointer(size_t framesToProcess, size_t* nu
+ 
+     // Determine how many input frames we'll need.
+     // We need to fill the buffer up to and including endIndex (so add 1) but we've already buffered m_fillIndex frames from last time.
++    if (endIndex < 0 || static_cast<size_t>(endIndex) + 1 < m_fillIndex)
++        return nullptr;
++
+     size_t framesNeeded = 1 + endIndex - m_fillIndex;
+     if (numberOfSourceFramesNeededP)
+         *numberOfSourceFramesNeededP = framesNeeded;
+diff --git a/Source/WebCore/platform/audio/HRTFDatabaseLoader.cpp b/Source/WebCore/platform/audio/HRTFDatabaseLoader.cpp
+index 880d2226584c..f699f3340a07 100644
+--- a/Source/WebCore/platform/audio/HRTFDatabaseLoader.cpp
++++ b/Source/WebCore/platform/audio/HRTFDatabaseLoader.cpp
+@@ -40,9 +40,9 @@
+ namespace WebCore {
+ 
+ // Keeps track of loaders on a per-sample-rate basis.
+-static HashMap<double, HRTFDatabaseLoader*>& loaderMap()
++static HashMap<double, ThreadSafeWeakPtr<HRTFDatabaseLoader>>& loaderMap()
+ {
+-    static NeverDestroyed<HashMap<double, HRTFDatabaseLoader*>> loaderMap;
++    static NeverDestroyed<HashMap<double, ThreadSafeWeakPtr<HRTFDatabaseLoader>>> loaderMap;
+     return loaderMap;
+ }
+ 
+@@ -50,13 +50,13 @@ Ref<HRTFDatabaseLoader> HRTFDatabaseLoader::createAndLoadAsynchronouslyIfNecessa
+ {
+     ASSERT(isMainThread());
+ 
+-    if (RefPtr<HRTFDatabaseLoader> loader = loaderMap().get(sampleRate)) {
++    if (RefPtr<HRTFDatabaseLoader> loader = loaderMap().get(sampleRate).get()) {
+         ASSERT(sampleRate == loader->databaseSampleRate());
+         return loader.releaseNonNull();
+     }
+ 
+     auto loader = adoptRef(*new HRTFDatabaseLoader(sampleRate));
+-    loaderMap().add(sampleRate, loader.ptr());
++    loaderMap().set(sampleRate, loader.ptr());
+ 
+     loader->loadAsynchronously();
+ 
+@@ -76,8 +76,18 @@ HRTFDatabaseLoader::~HRTFDatabaseLoader()
+     waitForLoaderThreadCompletion();
+     m_hrtfDatabase = nullptr;
+ 
+-    // Remove ourself from the map.
+-    loaderMap().remove(m_databaseSampleRate);
++    // Try to remove ourselves from the map, but
++    // not if the cached loader with our sample
++    // rate is not actually the this being destroyed.
++    auto it = loaderMap().find(m_databaseSampleRate);
++    if (it == loaderMap().end())
++        return;
++
++    RefPtr loader = it->value.get();
++    if (loader && loader.get() != this)
++        return;
++
++    loaderMap().remove(it);
+ }
+ 
+ void HRTFDatabaseLoader::load()
+diff --git a/Source/WebCore/platform/audio/HRTFDatabaseLoader.h b/Source/WebCore/platform/audio/HRTFDatabaseLoader.h
+index e14a1008f87d..34577b3698fd 100644
+--- a/Source/WebCore/platform/audio/HRTFDatabaseLoader.h
++++ b/Source/WebCore/platform/audio/HRTFDatabaseLoader.h
+@@ -34,13 +34,14 @@
+ #include <wtf/Lock.h>
+ #include <wtf/RefCounted.h>
+ #include <wtf/RefPtr.h>
++#include <wtf/ThreadSafeWeakPtr.h>
+ #include <wtf/Threading.h>
+ 
+ namespace WebCore {
+ 
+ // HRTFDatabaseLoader will asynchronously load the default HRTFDatabase in a new thread.
+ 
+-class HRTFDatabaseLoader : public RefCounted<HRTFDatabaseLoader> {
++class HRTFDatabaseLoader : public ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr<HRTFDatabaseLoader, WTF::DestructionThread::Main> {
+ public:
+     // Lazily creates a HRTFDatabaseLoader (if not already created) for the given sample-rate
+     // and starts loading asynchronously (when created the first time).
+diff --git a/Source/WebCore/platform/audio/cocoa/AudioSampleDataSource.h b/Source/WebCore/platform/audio/cocoa/AudioSampleDataSource.h
+index e53f08173e25..c278195ab7a5 100644
+--- a/Source/WebCore/platform/audio/cocoa/AudioSampleDataSource.h
++++ b/Source/WebCore/platform/audio/cocoa/AudioSampleDataSource.h
+@@ -29,6 +29,7 @@
+ #include "CAAudioStreamDescription.h"
+ #include "CARingBuffer.h"
+ #include <CoreAudio/CoreAudioTypes.h>
++#include <wtf/Lock.h>
+ #include <wtf/LoggerHelper.h>
+ #include <wtf/MediaTime.h>
+ #include <wtf/RefPtr.h>
+@@ -103,7 +104,8 @@ private:
+ #endif
+ 
+     uint64_t m_lastPushedSampleCount { 0 };
+-    size_t m_waitToStartForPushCount { 2 };
++    uint32_t m_waitToStartForPushCount { 2 };
++    uint32_t m_ringBufferGeneration { 0 };
+ 
+     int64_t m_expectedNextPushedSampleTimeValue { 0 };
+     int64_t m_converterInputOffset { 0 };
+@@ -123,6 +125,7 @@ private:
+     bool m_shouldComputeOutputSampleOffset { true };
+ 
+     bool m_isInNeedOfMoreData { false };
++    Lock m_ringBufferLock;
+ #if !RELEASE_LOG_DISABLED
+     Ref<const Logger> m_logger;
+     const void* m_logIdentifier;
+diff --git a/Source/WebCore/platform/audio/cocoa/AudioSampleDataSource.mm b/Source/WebCore/platform/audio/cocoa/AudioSampleDataSource.mm
+index a17e474e8204..e950781f5a8e 100644
+--- a/Source/WebCore/platform/audio/cocoa/AudioSampleDataSource.mm
++++ b/Source/WebCore/platform/audio/cocoa/AudioSampleDataSource.mm
+@@ -76,6 +76,7 @@ OSStatus AudioSampleDataSource::setInputFormat(const CAAudioStreamDescription& f
+ {
+     ASSERT(format.sampleRate() >= 0);
+ 
++    Locker locker { m_ringBufferLock };
+     m_inputDescription = CAAudioStreamDescription { format };
+     if (m_outputDescription)
+         return setupConverter();
+@@ -85,6 +86,12 @@ OSStatus AudioSampleDataSource::setInputFormat(const CAAudioStreamDescription& f
+ 
+ OSStatus AudioSampleDataSource::setOutputFormat(const CAAudioStreamDescription& format)
+ {
++    // The old buffers are freed after the lock is released.
++    DisableMallocRestrictionsForCurrentThreadScope disableMallocRestrictions;
++    RefPtr<AudioSampleBufferList> previousScratchBuffer;
++    std::unique_ptr<InProcessCARingBuffer> previousRingBuffer;
++
++    Locker locker { m_ringBufferLock };
+     ASSERT(m_inputDescription);
+     ASSERT(format.sampleRate() >= 0);
+ 
+@@ -93,6 +100,10 @@ OSStatus AudioSampleDataSource::setOutputFormat(const CAAudioStreamDescription&
+ 
+     m_outputDescription = CAAudioStreamDescription { format };
+ 
++    previousRingBuffer = std::exchange(m_ringBuffer, { });
++    previousScratchBuffer = std::exchange(m_scratchBuffer, { });
++    ++m_ringBufferGeneration;
++
+     {
+         // Heap allocations are forbidden on the audio thread for performance reasons so we need to
+         // explicitly allow the following allocation(s).
+@@ -179,6 +190,10 @@ void AudioSampleDataSource::pushSamplesInternal(const AudioBufferList& bufferLis
+ 
+ void AudioSampleDataSource::pushSamples(const AudioStreamBasicDescription& sampleDescription, CMSampleBufferRef sampleBuffer)
+ {
++    Locker locker { m_ringBufferLock };
++    if (!m_ringBuffer || !m_inputDescription)
++        return;
++
+     ASSERT_UNUSED(sampleDescription, *m_inputDescription == sampleDescription);
+ 
+     WebAudioBufferList list(*m_inputDescription, sampleBuffer);
+@@ -188,11 +203,20 @@ void AudioSampleDataSource::pushSamples(const AudioStreamBasicDescription& sampl
+ void AudioSampleDataSource::pushSamples(const MediaTime& sampleTime, const PlatformAudioData& audioData, size_t sampleCount)
+ {
+     ASSERT(is<WebAudioBufferList>(audioData));
++
++    Locker locker { m_ringBufferLock };
++    if (!m_ringBuffer || !m_inputDescription)
++        return;
++
+     pushSamplesInternal(*downcast<WebAudioBufferList>(audioData).list(), sampleTime, sampleCount);
+ }
+ 
+ bool AudioSampleDataSource::pullSamples(AudioBufferList& buffer, size_t sampleCount, uint64_t timeStamp, double /*hostTime*/, PullMode mode)
+ {
++    Locker locker { m_ringBufferLock };
++    if (!m_ringBuffer || !m_outputDescription)
++        return false;
++
+     size_t byteCount = sampleCount * m_outputDescription->bytesPerFrame();
+ 
+     ASSERT(buffer.mNumberBuffers == m_ringBuffer->channelCount());
+@@ -214,7 +238,7 @@ bool AudioSampleDataSource::pullSamples(AudioBufferList& buffer, size_t sampleCo
+ 
+     uint64_t buffered = endFrame - startFrame;
+     if (m_shouldComputeOutputSampleOffset) {
+-        auto minimumBuffer = std::max<size_t>(m_waitToStartForPushCount * m_lastPushedSampleCount, m_converter.regularBufferSize());
++        auto minimumBuffer = std::max<size_t>(static_cast<size_t>(m_waitToStartForPushCount) * m_lastPushedSampleCount, m_converter.regularBufferSize());
+         if (buffered < minimumBuffer) {
+             // We wait for one chunk of value before starting to play.
+             if (mode != AudioSampleDataSource::Mix)
+@@ -272,6 +296,10 @@ bool AudioSampleDataSource::pullSamplesInternal(AudioBufferList& buffer, size_t
+ 
+ bool AudioSampleDataSource::pullAvailableSampleChunk(AudioBufferList& buffer, size_t sampleCount, uint64_t timeStamp, PullMode mode)
+ {
++    Locker locker { m_ringBufferLock };
++    if (!m_ringBuffer || !m_outputDescription)
++        return false;
++
+     ASSERT(buffer.mNumberBuffers == m_ringBuffer->channelCount());
+     if (buffer.mNumberBuffers != m_ringBuffer->channelCount())
+         return false;
+@@ -291,6 +319,10 @@ bool AudioSampleDataSource::pullAvailableSampleChunk(AudioBufferList& buffer, si
+ 
+ bool AudioSampleDataSource::pullAvailableSamplesAsChunks(AudioBufferList& buffer, size_t sampleCountPerChunk, uint64_t timeStamp, Function<void()>&& consumeFilledBuffer)
+ {
++    Locker locker { m_ringBufferLock };
++    if (!m_ringBuffer || !m_outputDescription)
++        return false;
++
+     ASSERT(buffer.mNumberBuffers == m_ringBuffer->channelCount());
+     if (buffer.mNumberBuffers != m_ringBuffer->channelCount())
+         return false;
+@@ -312,10 +344,21 @@ bool AudioSampleDataSource::pullAvailableSamplesAsChunks(AudioBufferList& buffer
+     if (endFrame < startFrame)
+         return false;
+ 
++    // False means that the buffers were replaced while the lock was released.
++    auto consumeWithoutLock = [&] {
++        auto generation = m_ringBufferGeneration;
++        {
++            DropLockForScope unlocker { locker };
++            consumeFilledBuffer();
++        }
++        return m_ringBuffer && m_ringBufferGeneration == generation;
++    };
++
+     if (m_muted) {
+         AudioSampleBufferList::zeroABL(buffer, sampleCountPerChunk * m_outputDescription->bytesPerFrame());
+         while (endFrame - startFrame >= sampleCountPerChunk) {
+-            consumeFilledBuffer();
++            if (!consumeWithoutLock())
++                return true;
+             startFrame += sampleCountPerChunk;
+         }
+         return true;
+@@ -323,7 +366,8 @@ bool AudioSampleDataSource::pullAvailableSamplesAsChunks(AudioBufferList& buffer
+ 
+     while (endFrame - startFrame >= sampleCountPerChunk) {
+         m_ringBuffer->fetch(&buffer, sampleCountPerChunk, startFrame, CARingBuffer::Copy);
+-        consumeFilledBuffer();
++        if (!consumeWithoutLock())
++            return true;
+         startFrame += sampleCountPerChunk;
+     }
+     return true;
+diff --git a/Source/WebCore/platform/cocoa/SharedVideoFrameInfo.mm b/Source/WebCore/platform/cocoa/SharedVideoFrameInfo.mm
+index 81f0fd26f48c..4500c875efbe 100644
+--- a/Source/WebCore/platform/cocoa/SharedVideoFrameInfo.mm
++++ b/Source/WebCore/platform/cocoa/SharedVideoFrameInfo.mm
+@@ -275,6 +275,37 @@ RetainPtr<CVPixelBufferPoolRef> SharedVideoFrameInfo::createCompatibleBufferPool
+ }
+ 
+ #if USE(LIBWEBRTC)
++static uint32_t halfRoundedUp(int size)
++{
++    return (static_cast<uint32_t>(size) + 1) / 2;
++}
++
++// libwebrtc uses the width as the stride of the UV plane, which is one sample short for odd widths.
++template<typename SampleType, unsigned shift, typename Buffer>
++static void copyOddWidthFrame(const Buffer& frame, uint8_t* data)
++{
++    size_t width = frame.width();
++    size_t height = frame.height();
++    size_t widthUV = halfRoundedUp(frame.width());
++    size_t heightUV = halfRoundedUp(frame.height());
++
++    auto* destination = reinterpret_cast<SampleType*>(data);
++    for (size_t row = 0; row < height; ++row) {
++        auto* source = frame.DataY() + row * frame.StrideY();
++        for (size_t column = 0; column < width; ++column)
++            *destination++ = source[column] << shift;
++    }
++
++    for (size_t row = 0; row < heightUV; ++row) {
++        auto* sourceU = frame.DataU() + row * frame.StrideU();
++        auto* sourceV = frame.DataV() + row * frame.StrideV();
++        for (size_t column = 0; column < widthUV; ++column) {
++            *destination++ = sourceU[column] << shift;
++            *destination++ = sourceV[column] << shift;
++        }
++    }
++}
++
+ SharedVideoFrameInfo SharedVideoFrameInfo::fromVideoFrameBuffer(const webrtc::VideoFrameBuffer& frame)
+ {
+     if (frame.type() == webrtc::VideoFrameBuffer::Type::kNative)
+@@ -284,12 +315,12 @@ SharedVideoFrameInfo SharedVideoFrameInfo::fromVideoFrameBuffer(const webrtc::Vi
+     if (type == webrtc::VideoFrameBuffer::Type::kI420)
+         return SharedVideoFrameInfo { kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+             static_cast<uint32_t>(frame.width()), static_cast<uint32_t>(frame.height()), static_cast<uint32_t>(frame.width()),
+-            static_cast<uint32_t>(frame.width()) / 2, static_cast<uint32_t>(frame.height()) / 2, static_cast<uint32_t>(frame.width()) };
++            halfRoundedUp(frame.width()), halfRoundedUp(frame.height()), halfRoundedUp(frame.width()) * 2 };
+ 
+     if (type == webrtc::VideoFrameBuffer::Type::kI010)
+         return SharedVideoFrameInfo { kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
+             static_cast<uint32_t>(frame.width()), static_cast<uint32_t>(frame.height()), static_cast<uint32_t>(frame.width() * 2),
+-            static_cast<uint32_t>(frame.width()) / 2, static_cast<uint32_t>(frame.height()) / 2, static_cast<uint32_t>(frame.width()) * 2 };
++            halfRoundedUp(frame.width()), halfRoundedUp(frame.height()), halfRoundedUp(frame.width()) * 4 };
+ 
+     return SharedVideoFrameInfo { };
+ }
+@@ -299,6 +330,18 @@ bool SharedVideoFrameInfo::writeVideoFrameBuffer(webrtc::VideoFrameBuffer& frame
+     ASSERT(m_bufferType == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange || m_bufferType == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange);
+     encode(data);
+     data += sizeof(SharedVideoFrameInfo);
++
++    if (frameBuffer.width() & 1) {
++        if (frameBuffer.type() == webrtc::VideoFrameBuffer::Type::kI420) {
++            copyOddWidthFrame<uint8_t, 0>(*frameBuffer.GetI420(), data);
++            return true;
++        }
++        if (frameBuffer.type() == webrtc::VideoFrameBuffer::Type::kI010) {
++            copyOddWidthFrame<uint16_t, 6>(static_cast<const webrtc::I010BufferInterface&>(frameBuffer), data);
++            return true;
++        }
++    }
++
+     return webrtc::copyVideoFrameBuffer(frameBuffer, data);
+ }
+ #endif
+diff --git a/Source/WebCore/platform/cocoa/WebAVPlayerLayerView.mm b/Source/WebCore/platform/cocoa/WebAVPlayerLayerView.mm
+index 603c63858708..7f96e40b4ab0 100644
+--- a/Source/WebCore/platform/cocoa/WebAVPlayerLayerView.mm
++++ b/Source/WebCore/platform/cocoa/WebAVPlayerLayerView.mm
+@@ -137,6 +137,11 @@ static void WebAVPlayerLayerView_dealloc(id aSelf, SEL)
+ {
+     WebAVPlayerLayerView *playerLayerView = aSelf;
+ 
++    RetainPtr<UIView> videoView = playerLayerView.videoView;
++    [playerLayerView setVideoView:nil];
++    [videoView removeFromSuperview];
++    videoView = nil;
++
+ #if HAVE(PICTUREINPICTUREPLAYERLAYERVIEW)
+     [playerLayerView setValue:nil forKey:pictureInPicturePlayerLayerViewKey];
+ #endif
+diff --git a/Source/WebCore/platform/encryptedmedia/clearkey/CDMClearKey.cpp b/Source/WebCore/platform/encryptedmedia/clearkey/CDMClearKey.cpp
+index 55d1de0e9b33..f34b67c80c87 100644
+--- a/Source/WebCore/platform/encryptedmedia/clearkey/CDMClearKey.cpp
++++ b/Source/WebCore/platform/encryptedmedia/clearkey/CDMClearKey.cpp
+@@ -444,10 +444,10 @@ RefPtr<CDMInstanceSession> CDMInstanceClearKey::createSession()
+ 
+ void CDMInstanceSessionClearKey::requestLicense(LicenseType, KeyGroupingStrategy, const AtomString& initDataType, Ref<SharedBuffer>&& initData, LicenseCallback&& callback)
+ {
+-    static uint32_t s_sessionIdValue = 0;
+-    ++s_sessionIdValue;
+-
+-    m_sessionID = String::number(s_sessionIdValue);
++    if (auto instance = cdmInstanceProxy())
++        m_sessionID = String::number(static_cast<CDMInstanceClearKey&>(*instance).getNextSessionIdValue());
++    else
++        m_sessionID = emptyString();
+ 
+     if (equalLettersIgnoringASCIICase(initDataType, "cenc"_s))
+         initData = extractKeyidsFromCencInitData(initData.get());
+diff --git a/Source/WebCore/platform/encryptedmedia/clearkey/CDMClearKey.h b/Source/WebCore/platform/encryptedmedia/clearkey/CDMClearKey.h
+index 65ed9f8dc10c..73efccae0ce6 100644
+--- a/Source/WebCore/platform/encryptedmedia/clearkey/CDMClearKey.h
++++ b/Source/WebCore/platform/encryptedmedia/clearkey/CDMClearKey.h
+@@ -96,6 +96,8 @@ public:
+     CDMInstanceClearKey();
+     virtual ~CDMInstanceClearKey();
+ 
++    uint32_t getNextSessionIdValue() { return m_nextSessionIdValue++; }
++
+     // CDMInstance
+     ImplementationType implementationType() const final { return ImplementationType::ClearKey; }
+     void initializeWithConfiguration(const CDMKeySystemConfiguration&, AllowDistinctiveIdentifiers, AllowPersistentState, SuccessCallback&&) final;
+@@ -103,6 +105,9 @@ public:
+     void setStorageDirectory(const String&) final;
+     const String& keySystem() const final;
+     RefPtr<CDMInstanceSession> createSession() final;
++
++private:
++    uint32_t m_nextSessionIdValue { 0 };
+ };
+ 
+ class CDMInstanceSessionClearKey final : public CDMInstanceSessionProxy {
+diff --git a/Source/WebCore/platform/graphics/FontCascadeFonts.cpp b/Source/WebCore/platform/graphics/FontCascadeFonts.cpp
+index a90bf57e1674..d2915b278a14 100644
+--- a/Source/WebCore/platform/graphics/FontCascadeFonts.cpp
++++ b/Source/WebCore/platform/graphics/FontCascadeFonts.cpp
+@@ -204,16 +204,24 @@ const FontRanges& FontCascadeFonts::realizeFallbackRangesAt(const FontCascadeDes
+     ASSERT(index == m_realizedFallbackRanges.size());
+     ASSERT(FontCache::forCurrentThread().generation() == m_generation);
+ 
+-    m_realizedFallbackRanges.append(FontRanges());
+-    auto& fontRanges = m_realizedFallbackRanges.last();
++    // Built in a local first: filling it in can realize further fonts and move the list.
++    FontRanges fontRanges;
++    auto append = [&]() -> const FontRanges& {
++        if (index < m_realizedFallbackRanges.size())
++            return m_realizedFallbackRanges[index];
++        m_realizedFallbackRanges.append(WTFMove(fontRanges));
++        return m_realizedFallbackRanges.last();
++    };
+ 
+     if (!index) {
++        // Room for every fallback from the start, so entries stay in place while callers use them.
++        m_realizedFallbackRanges.reserveCapacity(description.effectiveFamilyCount() + (m_fontSelector ? m_fontSelector->fallbackFontCount() : 0) + 2);
+         fontRanges = realizeNextFallback(description, m_lastRealizedFallbackIndex, m_fontSelector.get());
+         if (fontRanges.isNull() && m_fontSelector)
+             fontRanges = m_fontSelector->fontRangesForFamily(description, familyNamesData->at(FamilyNamesIndex::StandardFamily));
+         if (fontRanges.isNull())
+             fontRanges = FontRanges(FontCache::forCurrentThread().lastResortFallbackFont(description));
+-        return fontRanges;
++        return append();
+     }
+ 
+     if (m_lastRealizedFallbackIndex < description.effectiveFamilyCount())
+@@ -224,12 +232,12 @@ const FontRanges& FontCascadeFonts::realizeFallbackRangesAt(const FontCascadeDes
+ 
+         unsigned fontSelectorFallbackIndex = m_lastRealizedFallbackIndex - description.effectiveFamilyCount();
+         if (fontSelectorFallbackIndex == m_fontSelector->fallbackFontCount())
+-            return fontRanges;
++            return append();
+         ++m_lastRealizedFallbackIndex;
+         fontRanges = FontRanges(m_fontSelector->fallbackFontAt(description, fontSelectorFallbackIndex));
+     }
+ 
+-    return fontRanges;
++    return append();
+ }
+ 
+ static inline bool isInRange(char32_t character, char32_t lowerBound, char32_t upperBound)
+@@ -351,7 +359,7 @@ static GlyphData glyphDataForNonCJKCharacterWithGlyphOrientation(char32_t charac
+ static const Font* findBestFallbackFont(FontCascadeFonts& fontCascadeFonts, const FontCascadeDescription& description, char32_t character)
+ {
+     for (unsigned fallbackIndex = 0; ; ++fallbackIndex) {
+-        auto& fontRanges = fontCascadeFonts.realizeFallbackRangesAt(description, fallbackIndex);
++        FontRanges fontRanges = fontCascadeFonts.realizeFallbackRangesAt(description, fallbackIndex);
+         if (fontRanges.isNull())
+             break;
+         auto* currentFont = fontRanges.glyphDataForCharacter(character, ExternalResourceDownloadPolicy::Forbid).font.get();
+@@ -429,7 +437,7 @@ GlyphData FontCascadeFonts::glyphDataForVariant(char32_t character, const FontCa
+     GlyphData loadingResult;
+     opportunisticallyStartFontDataURLLoading(description, m_fontSelector.get());
+     for (; ; ++fallbackIndex) {
+-        auto& fontRanges = realizeFallbackRangesAt(description, fallbackIndex);
++        FontRanges fontRanges = realizeFallbackRangesAt(description, fallbackIndex);
+         if (fontRanges.isNull())
+             break;
+ 
+@@ -543,18 +551,24 @@ GlyphData FontCascadeFonts::glyphDataForCharacter(char32_t c, const FontCascadeD
+ 
+     const unsigned pageNumber = GlyphPage::pageNumberForCodePoint(c);
+ 
+-    auto& cacheEntry = m_cachedPages[resolvedEmojiPolicy].ensure(pageNumber, [&] {
+-        // Initialize cache with a full page of glyph mappings from a single font.
+-        return GlyphPageCacheEntry { glyphPageFromFontRanges(pageNumber, realizeFallbackRangesAt(description, 0)) };
+-    }).iterator->value;
++    auto& cachedPages = m_cachedPages[resolvedEmojiPolicy];
++    auto iterator = cachedPages.find(pageNumber);
++    if (iterator == cachedPages.end()) {
++        // Initialize cache with a full page of glyph mappings from a single font. This can load a font and change the cache.
++        FontRanges primaryRanges = realizeFallbackRangesAt(description, 0);
++        GlyphPageCacheEntry newEntry { glyphPageFromFontRanges(pageNumber, primaryRanges) };
++        iterator = cachedPages.add(pageNumber, WTFMove(newEntry)).iterator;
++    }
+ 
+-    GlyphData glyphData = cacheEntry.glyphDataForCharacter(c);
++    GlyphData glyphData = iterator->value.glyphDataForCharacter(c);
+     if (!glyphData.isValid()) {
+         // No glyph, resolve per-character.
+         ASSERT(variant == NormalVariant);
+         glyphData = glyphDataForVariant(c, description, variant, resolvedEmojiPolicy);
+-        // Cache the results.
+-        cacheEntry.setGlyphDataForCharacter(c, glyphData);
++        // Cache the results, unless the page is gone or already has the character.
++        iterator = cachedPages.find(pageNumber);
++        if (iterator != cachedPages.end() && !iterator->value.glyphDataForCharacter(c).isValid())
++            iterator->value.setGlyphDataForCharacter(c, glyphData);
+     }
+ 
+     return glyphData;
+diff --git a/Source/WebCore/platform/graphics/WebMResourceClient.cpp b/Source/WebCore/platform/graphics/WebMResourceClient.cpp
+index 18eaf17acaea..4c103cb2be37 100644
+--- a/Source/WebCore/platform/graphics/WebMResourceClient.cpp
++++ b/Source/WebCore/platform/graphics/WebMResourceClient.cpp
+@@ -31,18 +31,128 @@
+ #include "ResourceError.h"
+ #include "ResourceRequest.h"
+ #include "ResourceResponse.h"
++#include "OriginAccessPatterns.h"
++#include "SecurityOrigin.h"
++#include <wtf/HashMap.h>
++#include <wtf/Lock.h>
++#include <wtf/NeverDestroyed.h>
+ 
+ namespace WebCore {
+ 
+-RefPtr<WebMResourceClient> WebMResourceClient::create(WebMResourceClientParent& parent, PlatformMediaResourceLoader& loader, ResourceRequest&& request)
++class WebMDataOrigins : public ThreadSafeRefCounted<WebMDataOrigins> {
++public:
++    static Ref<WebMDataOrigins> create() { return adoptRef(*new WebMDataOrigins); }
++
++    void add(const URL& url)
++    {
++        if (url.protocolIsData())
++            return;
++
++        Locker locker { m_lock };
++        if (!m_addresses.containsIf([&](auto& address) { return protocolHostAndPortAreEqual(address, url); }))
++            m_addresses.append(url.isolatedCopy());
++    }
++
++    void didReceiveResponse(bool didPassAccessControlCheck)
++    {
++        Locker locker { m_lock };
++        m_didPassAccessControlCheck = didPassAccessControlCheck && (m_didPassAccessControlCheck || !m_hasResponse);
++        m_hasResponse = true;
++    }
++
++    std::optional<bool> isCrossOrigin(const SecurityOrigin& origin)
++    {
++        Locker locker { m_lock };
++        if (m_addresses.isEmpty())
++            return std::nullopt;
++
++        if (m_didPassAccessControlCheck)
++            return false;
++
++        return m_addresses.containsIf([&](auto& address) { return !origin.canRequest(address, EmptyOriginAccessPatterns::singleton()); });
++    }
++
++private:
++    Lock m_lock;
++    Vector<URL> m_addresses WTF_GUARDED_BY_LOCK(m_lock);
++    bool m_hasResponse WTF_GUARDED_BY_LOCK(m_lock) { false };
++    bool m_didPassAccessControlCheck WTF_GUARDED_BY_LOCK(m_lock) { false };
++};
++
++struct WebMPlayerOrigins {
++    WeakPtr<WebMResourceClientParent> player;
++    RefPtr<WebMDataOrigins> origins;
++};
++
++static HashMap<const MediaPlayerPrivateInterface*, WebMPlayerOrigins>& webMPlayerOrigins()
++{
++    static NeverDestroyed<HashMap<const MediaPlayerPrivateInterface*, WebMPlayerOrigins>> origins;
++    return origins;
++}
++
++// Every player that has no answer of its own (the WebM player among them) comes here through its table of functions.
++std::optional<bool> isCrossOriginForInterface(const MediaPlayerPrivateInterface&, const SecurityOrigin&) asm("__ZNK7WebCore27MediaPlayerPrivateInterface13isCrossOriginERKNS_14SecurityOriginE");
++
++std::optional<bool> isCrossOriginForInterface(const MediaPlayerPrivateInterface& player, const SecurityOrigin& origin)
++{
++    ASSERT(isMainThread());
++    auto found = webMPlayerOrigins().find(&player);
++    if (found == webMPlayerOrigins().end() || !found->value.player)
++        return std::nullopt;
++
++    return found->value.origins->isCrossOrigin(origin);
++}
++
++class WebMOriginClient final : public PlatformMediaResourceClient {
++    WTF_MAKE_FAST_ALLOCATED;
++public:
++    static Ref<WebMOriginClient> create(Ref<PlatformMediaResourceClient>&& client, Ref<WebMDataOrigins>&& origins) { return adoptRef(*new WebMOriginClient(WTFMove(client), WTFMove(origins))); }
++
++private:
++    WebMOriginClient(Ref<PlatformMediaResourceClient>&& client, Ref<WebMDataOrigins>&& origins)
++        : m_client(WTFMove(client))
++        , m_origins(WTFMove(origins))
++    {
++    }
++
++    void responseReceived(PlatformMediaResource& resource, const ResourceResponse& response, CompletionHandler<void(ShouldContinuePolicyCheck)>&& completionHandler) final
++    {
++        m_origins->add(response.url());
++        m_origins->didReceiveResponse(resource.didPassAccessControlCheck());
++        m_client->responseReceived(resource, response, WTFMove(completionHandler));
++    }
++
++    void redirectReceived(PlatformMediaResource& resource, ResourceRequest&& request, const ResourceResponse& response, CompletionHandler<void(ResourceRequest&&)>&& completionHandler) final
++    {
++        m_origins->add(response.url());
++        m_origins->add(request.url());
++        m_client->redirectReceived(resource, WTFMove(request), response, WTFMove(completionHandler));
++    }
++
++    bool shouldCacheResponse(PlatformMediaResource& resource, const ResourceResponse& response) final { return m_client->shouldCacheResponse(resource, response); }
++    void dataSent(PlatformMediaResource& resource, unsigned long long sent, unsigned long long total) final { m_client->dataSent(resource, sent, total); }
++    void dataReceived(PlatformMediaResource& resource, const SharedBuffer& buffer) final { Ref { m_client }->dataReceived(resource, buffer); }
++    void accessControlCheckFailed(PlatformMediaResource& resource, const ResourceError& error) final { Ref { m_client }->accessControlCheckFailed(resource, error); }
++    void loadFailed(PlatformMediaResource& resource, const ResourceError& error) final { Ref { m_client }->loadFailed(resource, error); }
++    void loadFinished(PlatformMediaResource& resource, const NetworkLoadMetrics& metrics) final { Ref { m_client }->loadFinished(resource, metrics); }
++
++    Ref<PlatformMediaResourceClient> m_client;
++    Ref<WebMDataOrigins> m_origins;
++};
++
++RefPtr<WebMResourceClient> WebMResourceClient::create(WebMResourceClientParent& parent, const MediaPlayerPrivateInterface& player, PlatformMediaResourceLoader& loader, ResourceRequest&& request)
+ {
+     auto resource = loader.requestResource(WTFMove(request), PlatformMediaResourceLoader::LoadOption::DisallowCaching);
+     if (!resource)
+         return nullptr;
+     auto client = adoptRef(*new WebMResourceClient { parent, Ref { *resource } });
+-    auto result = client.copyRef();
+-    resource->setClient(WTFMove(client));
+-    return result;
++    auto origins = WebMDataOrigins::create();
++
++    webMPlayerOrigins().removeIf([](auto& entry) { return !entry.value.player; });
++    webMPlayerOrigins().set(&player, WebMPlayerOrigins { parent, origins.ptr() });
++
++    resource->setClient(WebMOriginClient::create(client.copyRef(), WTFMove(origins)));
++    return client;
+ }
+ 
+ WebMResourceClient::WebMResourceClient(WebMResourceClientParent& parent, Ref<PlatformMediaResource>&& resource)
+diff --git a/Source/WebCore/platform/graphics/WebMResourceClient.h b/Source/WebCore/platform/graphics/WebMResourceClient.h
+index 6cf376213509..c5104cf19295 100644
+--- a/Source/WebCore/platform/graphics/WebMResourceClient.h
++++ b/Source/WebCore/platform/graphics/WebMResourceClient.h
+@@ -32,6 +32,8 @@
+ 
+ namespace WebCore {
+ 
++class MediaPlayerPrivateInterface;
++
+ class WebMResourceClientParent : public CanMakeWeakPtr<WebMResourceClientParent> {
+ public:
+     virtual ~WebMResourceClientParent() = default;
+@@ -46,7 +48,7 @@ class WebMResourceClient final
+     , public CanMakeWeakPtr<WebMResourceClient> {
+     WTF_MAKE_FAST_ALLOCATED;
+ public:
+-    static RefPtr<WebMResourceClient> create(WebMResourceClientParent&, PlatformMediaResourceLoader&, ResourceRequest&&);
++    static RefPtr<WebMResourceClient> create(WebMResourceClientParent&, const MediaPlayerPrivateInterface&, PlatformMediaResourceLoader&, ResourceRequest&&);
+     ~WebMResourceClient() { stop(); }
+ 
+     void stop();
+diff --git a/Source/WebCore/platform/graphics/angle/GraphicsContextGLANGLE.cpp b/Source/WebCore/platform/graphics/angle/GraphicsContextGLANGLE.cpp
+index c6bf370aea9f..91e55de9dca5 100644
+--- a/Source/WebCore/platform/graphics/angle/GraphicsContextGLANGLE.cpp
++++ b/Source/WebCore/platform/graphics/angle/GraphicsContextGLANGLE.cpp
+@@ -1139,7 +1139,11 @@ void GraphicsContextGLANGLE::disable(GCGLenum cap)
+ {
+     if (!makeContextCurrent())
+         return;
+-
++    if (cap == PRIMITIVE_RESTART_FIXED_INDEX) {
++        if (m_isForWebGL2)
++            addError(GCGLErrorCode::InvalidOperation);
++        return;
++    }
+     GL_Disable(cap);
+ }
+ 
+@@ -1173,7 +1177,11 @@ void GraphicsContextGLANGLE::enable(GCGLenum cap)
+ {
+     if (!makeContextCurrent())
+         return;
+-
++    if (cap == PRIMITIVE_RESTART_FIXED_INDEX) {
++        if (!m_isForWebGL2)
++            addError(GCGLErrorCode::InvalidOperation);
++        return;
++    }
+     GL_Enable(cap);
+ }
+ 
+diff --git a/Source/WebCore/platform/graphics/avfoundation/objc/MediaPlayerPrivateMediaSourceAVFObjC.mm b/Source/WebCore/platform/graphics/avfoundation/objc/MediaPlayerPrivateMediaSourceAVFObjC.mm
+index 4aadd01263dd..176981b6dbcf 100644
+--- a/Source/WebCore/platform/graphics/avfoundation/objc/MediaPlayerPrivateMediaSourceAVFObjC.mm
++++ b/Source/WebCore/platform/graphics/avfoundation/objc/MediaPlayerPrivateMediaSourceAVFObjC.mm
+@@ -259,7 +259,7 @@ bool MediaPlayerPrivateMediaSourceAVFObjC::isAvailable()
+ 
+ void MediaPlayerPrivateMediaSourceAVFObjC::getSupportedTypes(HashSet<String>& types)
+ {
+-    types = AVStreamDataParserMIMETypeCache::singleton().supportedTypes();
++    types.clear();
+ }
+ 
+ MediaPlayer::SupportsType MediaPlayerPrivateMediaSourceAVFObjC::supportsTypeAndCodecs(const MediaEngineSupportParameters& parameters)
+diff --git a/Source/WebCore/platform/graphics/cg/PathCG.cpp b/Source/WebCore/platform/graphics/cg/PathCG.cpp
+index 7423ba674032..7642a1a2a00f 100644
+--- a/Source/WebCore/platform/graphics/cg/PathCG.cpp
++++ b/Source/WebCore/platform/graphics/cg/PathCG.cpp
+@@ -31,6 +31,7 @@
+ 
+ #include "GraphicsContextCG.h"
+ #include "PathStream.h"
++#include <wtf/Lock.h>
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/RetainPtr.h>
+ 
+@@ -464,6 +465,8 @@ static RetainPtr<CGContextRef> createScratchContext()
+     return context;
+ }
+ 
++static Lock scratchContextLock;
++
+ static inline CGContextRef scratchContext()
+ {
+     static NeverDestroyed<RetainPtr<CGContextRef>> context = createScratchContext();
+@@ -477,6 +480,7 @@ bool PathCG::strokeContains(const FloatPoint& point, const Function<void(Graphic
+     if (isEmpty())
+         return false;
+ 
++    Locker locker { scratchContextLock };
+     CGContextRef context = scratchContext();
+ 
+     CGContextSaveGState(context);
+@@ -515,6 +519,7 @@ FloatRect PathCG::strokeBoundingRect(const Function<void(GraphicsContext&)>& str
+     if (isEmpty())
+         return { };
+ 
++    Locker locker { scratchContextLock };
+     CGContextRef context = scratchContext();
+ 
+     CGContextSaveGState(context);
+diff --git a/Source/WebCore/platform/graphics/cocoa/MediaPlayerPrivateWebM.mm b/Source/WebCore/platform/graphics/cocoa/MediaPlayerPrivateWebM.mm
+index 6ddffbe757cd..f1c856fdc956 100644
+--- a/Source/WebCore/platform/graphics/cocoa/MediaPlayerPrivateWebM.mm
++++ b/Source/WebCore/platform/graphics/cocoa/MediaPlayerPrivateWebM.mm
+@@ -29,6 +29,7 @@
+ #if ENABLE(ALTERNATE_WEBM_PLAYER)
+ 
+ #import "AudioTrackPrivateWebM.h"
++#import "ContentTypeUtilities.h"
+ #import "FloatSize.h"
+ #import "GraphicsContext.h"
+ #import "GraphicsContextStateSaver.h"
+@@ -170,7 +171,10 @@ MediaPlayer::SupportsType MediaPlayerPrivateWebM::supportsType(const MediaEngine
+ {
+     if (parameters.isMediaSource || parameters.isMediaStream || parameters.requiresRemotePlayback)
+         return MediaPlayer::SupportsType::IsNotSupported;
+-    
++
++    if (!contentTypeMeetsContainerAndCodecTypeRequirements(parameters.type, parameters.allowedMediaContainerTypes, parameters.allowedMediaCodecTypes))
++        return MediaPlayer::SupportsType::IsNotSupported;
++
+     return SourceBufferParserWebM::isContentTypeSupported(parameters.type);
+ }
+ 
+@@ -189,11 +193,18 @@ void MediaPlayerPrivateWebM::load(const String& url)
+         return;
+     }
+ 
++    auto allowedMediaContainerTypes = player->allowedMediaContainerTypes();
++    if (allowedMediaContainerTypes && !allowedMediaContainerTypes->containsIf([](auto& type) { return equalLettersIgnoringASCIICase(type, "video/webm"_s) || equalLettersIgnoringASCIICase(type, "audio/webm"_s); })) {
++        ERROR_LOG(LOGIDENTIFIER, "WebM is not an allowed container type");
++        setNetworkState(MediaPlayer::NetworkState::FormatError);
++        return;
++    }
++
+     ResourceRequest request(url);
+     request.setAllowCookies(true);
+ 
+     auto loader = player->createResourceLoader();
+-    m_resourceClient = WebMResourceClient::create(*this, *loader, WTFMove(request));
++    m_resourceClient = WebMResourceClient::create(*this, *this, *loader, WTFMove(request));
+     
+     if (!m_resourceClient) {
+         ERROR_LOG(LOGIDENTIFIER, "could not create resource client");
+diff --git a/Source/WebCore/platform/mediastream/mac/RealtimeOutgoingVideoSourceCocoa.cpp b/Source/WebCore/platform/mediastream/mac/RealtimeOutgoingVideoSourceCocoa.cpp
+index e60054376e02..dbac7001c4a8 100644
+--- a/Source/WebCore/platform/mediastream/mac/RealtimeOutgoingVideoSourceCocoa.cpp
++++ b/Source/WebCore/platform/mediastream/mac/RealtimeOutgoingVideoSourceCocoa.cpp
+@@ -106,11 +106,9 @@ void RealtimeOutgoingVideoSourceCocoa::videoFrameAvailable(VideoFrame& videoFram
+         }
+     }
+ 
+-#if ASSERT_ENABLED
+     auto pixelFormat = videoFrame.pixelFormat();
+-    // FIXME: We should use a pixel conformer for other pixel formats and kCVPixelFormatType_32BGRA.
+-    ASSERT(pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange || pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange || pixelFormat == kCVPixelFormatType_32BGRA);
+-#endif
++    if (pixelFormat != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange && pixelFormat != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange && pixelFormat != kCVPixelFormatType_32BGRA)
++        return;
+     RetainPtr<CVPixelBufferRef> convertedBuffer = videoFrame.pixelBuffer();
+     if (shouldApplyRotation)
+         convertedBuffer = rotatePixelBuffer(convertedBuffer.get(), m_currentRotation);
+diff --git a/Source/WebCore/platform/network/cf/DNSResolveQueueCFNet.cpp b/Source/WebCore/platform/network/cf/DNSResolveQueueCFNet.cpp
+index 84599f47e6c9..325536081477 100644
+--- a/Source/WebCore/platform/network/cf/DNSResolveQueueCFNet.cpp
++++ b/Source/WebCore/platform/network/cf/DNSResolveQueueCFNet.cpp
+@@ -41,6 +41,21 @@
+ #include <wtf/cf/VectorCF.h>
+ #include <wtf/text/StringHash.h>
+ 
++#if OS_OBJECT_USE_OBJC
++OS_OBJECT_DECL(nw_path_evaluator);
++#else
++struct nw_path_evaluator;
++typedef struct nw_path_evaluator *nw_path_evaluator_t;
++#endif
++
++WTF_EXTERN_C_BEGIN
++
++OS_OBJECT_RETURNS_RETAINED nw_path_evaluator_t nw_path_create_evaluator_for_endpoint(nw_endpoint_t, nw_parameters_t);
++OS_OBJECT_RETURNS_RETAINED nw_path_t nw_path_evaluator_copy_path(nw_path_evaluator_t);
++OS_OBJECT_RETURNS_RETAINED nw_resolver_t nw_resolver_create_with_path(nw_path_t);
++
++WTF_EXTERN_C_END
++
+ namespace WebCore {
+ 
+ DNSResolveQueueCFNet::DNSResolveQueueCFNet() = default;
+@@ -115,7 +130,9 @@ void DNSResolveQueueCFNet::performDNSLookup(const String& hostname, Ref<Completi
+     auto parameters = adoptCF(nw_parameters_create());
+     nw_context_set_privacy_level(context.get(), nw_context_privacy_level_silent);
+     nw_parameters_set_context(parameters.get(), context.get());
+-    auto resolver = adoptCF(nw_resolver_create_with_endpoint(hostEndpoint.get(), parameters.get()));
++    auto pathEvaluator = adoptCF(nw_path_create_evaluator_for_endpoint(hostEndpoint.get(), parameters.get()));
++    auto resolvePath = adoptCF(nw_path_evaluator_copy_path(pathEvaluator.get()));
++    auto resolver = adoptCF(nw_resolver_create_with_path(resolvePath.get()));
+ 
+     nw_resolver_set_update_handler(resolver.get(), dispatch_get_main_queue(), makeBlockPtr([completionHandler = WTFMove(completionHandler)] (nw_resolver_status_t status, nw_array_t resolvedEndpoints) mutable {
+         if (status == nw_resolver_status_in_progress)
+diff --git a/Source/WebCore/rendering/RenderLayer.cpp b/Source/WebCore/rendering/RenderLayer.cpp
+index 93892e17c565..762217340749 100644
+--- a/Source/WebCore/rendering/RenderLayer.cpp
++++ b/Source/WebCore/rendering/RenderLayer.cpp
+@@ -3564,6 +3564,17 @@ void RenderLayer::paintLayerByApplyingTransform(GraphicsContext& context, const
+     context.setCTM(oldTransform);
+ }
+ 
++// Painting and hit testing can run script that removes layers, so these lists are walked through weak pointers.
++template<typename List> static Vector<SingleThreadWeakPtr<RenderLayer>, 16> snapshotLayerList(const List& list)
++{
++    Vector<SingleThreadWeakPtr<RenderLayer>, 16> layers;
++    layers.reserveInitialCapacity(list.size());
++    for (auto* layer : list)
++        layers.append(*layer);
++
++    return layers;
++}
++
+ void RenderLayer::paintList(LayerList layerIterator, GraphicsContext& context, const LayerPaintingInfo& paintingInfo, OptionSet<PaintLayerFlag> paintFlags)
+ {
+     if (layerIterator.begin() == layerIterator.end())
+@@ -3572,12 +3583,10 @@ void RenderLayer::paintList(LayerList layerIterator, GraphicsContext& context, c
+     if (!hasSelfPaintingLayerDescendant())
+         return;
+ 
+-#if ASSERT_ENABLED
+-    LayerListMutationDetector mutationChecker(*this);
+-#endif
+-
+-    for (auto* childLayer : layerIterator)
+-        childLayer->paintLayer(context, paintingInfo, paintFlags);
++    for (auto& childLayer : snapshotLayerList(layerIterator)) {
++        if (childLayer)
++            childLayer->paintLayer(context, paintingInfo, paintFlags);
++    }
+ }
+ 
+ RenderLayer* RenderLayer::enclosingPaginationLayerInSubtree(const RenderLayer* rootLayer, PaginationInclusionMode mode) const
+@@ -4550,8 +4559,11 @@ RenderLayer::HitLayer RenderLayer::hitTestList(LayerList layerIterator, RenderLa
+ 
+     RefPtr<HitTestingTransformState> flattenedTransformState;
+     double unflattenedZOffset = 0;
+-    for (auto iter = layerIterator.rbegin(); iter != layerIterator.rend(); ++iter) {
+-        auto* childLayer = *iter;
++    auto layers = snapshotLayerList(layerIterator);
++    for (auto iter = layers.rbegin(); iter != layers.rend(); ++iter) {
++        auto* childLayer = iter->get();
++        if (!childLayer)
++            continue;
+ 
+         // If we're about to cross a flattening boundary, then pass the (lazily-initialized)
+         // flattened transfomState to the child layer.
+@@ -5163,14 +5175,20 @@ LayoutRect RenderLayer::calculateLayerBounds(const RenderLayer* ancestorLayer, c
+         unionBounds.checkedUnite(childBounds);
+     };
+ 
+-    for (auto* childLayer : negativeZOrderLayers())
+-        computeLayersUnion(*childLayer);
++    for (auto& childLayer : snapshotLayerList(negativeZOrderLayers())) {
++        if (childLayer)
++            computeLayersUnion(*childLayer);
++    }
+ 
+-    for (auto* childLayer : positiveZOrderLayers())
+-        computeLayersUnion(*childLayer);
++    for (auto& childLayer : snapshotLayerList(positiveZOrderLayers())) {
++        if (childLayer)
++            computeLayersUnion(*childLayer);
++    }
+ 
+-    for (auto* childLayer : normalFlowLayers())
+-        computeLayersUnion(*childLayer);
++    for (auto& childLayer : snapshotLayerList(normalFlowLayers())) {
++        if (childLayer)
++            computeLayersUnion(*childLayer);
++    }
+ 
+     if (flags.contains(IncludeFilterOutsets) || (flags.contains(IncludePaintedFilterOutsets) && paintsWithFilters()))
+         unionBounds.expand(toLayoutBoxExtent(filterOutsets()));
+diff --git a/Source/WebCore/style/RuleSet.cpp b/Source/WebCore/style/RuleSet.cpp
+index d193e69f2499..10a63c438af2 100644
+--- a/Source/WebCore/style/RuleSet.cpp
++++ b/Source/WebCore/style/RuleSet.cpp
+@@ -55,7 +55,11 @@ using namespace HTMLNames;
+ 
+ RuleSet::RuleSet() = default;
+ 
+-RuleSet::~RuleSet() = default;
++RuleSet::~RuleSet()
++{
++    for (auto* rule : m_pageRules)
++        rule->deref();
++}
+ 
+ void RuleSet::addToRuleSet(const AtomString& key, AtomRuleMap& map, const RuleData& ruleData)
+ {
+@@ -320,6 +324,8 @@ void RuleSet::addRule(RuleData&& ruleData, CascadeLayerIdentifier cascadeLayerId
+ 
+ void RuleSet::addPageRule(StyleRulePage& rule)
+ {
++    // Released in the destructor. The list keeps its type, so that its layout stays the same.
++    rule.ref();
+     m_pageRules.append(&rule);
+ }
+ 
+diff --git a/Source/WebCore/style/RuleSetBuilder.cpp b/Source/WebCore/style/RuleSetBuilder.cpp
+index 1af5a8f2d4b9..a24c0fce738d 100644
+--- a/Source/WebCore/style/RuleSetBuilder.cpp
++++ b/Source/WebCore/style/RuleSetBuilder.cpp
+@@ -44,6 +44,7 @@
+ #include "StyleSheetContents.h"
+ #include "css/CSSSelectorList.h"
+ #include <wtf/CryptographicallyRandomNumber.h>
++#include <wtf/SetForScope.h>
+ #include <wtf/text/StringConcatenateNumbers.h>
+ 
+ namespace WebCore {
+@@ -54,7 +55,7 @@ RuleSetBuilder::RuleSetBuilder(RuleSet& ruleSet, const MQ::MediaQueryEvaluator&
+     , m_mediaQueryCollector({ evaluator })
+     , m_resolver(resolver)
+     , m_shrinkToFit(shrinkToFit)
+-    , m_shouldResolveNesting(shouldResolveNesting)
++    , m_builderShouldResolveNesting(shouldResolveNesting)
+ {
+ }
+ 
+@@ -130,7 +131,7 @@ void RuleSetBuilder::addChildRule(Ref<StyleRuleBase> rule)
+         // https://drafts.csswg.org/css-nesting/#nesting-at-scope
+         // For the purposes of the style rules in its body and its own <scope-end> selector,
+         // the @scope rule is treated as an ancestor style rule, matching the elements matched by its <scope-start> selector.
+-        if (m_shouldResolveNesting == ShouldResolveNesting::Yes) {
++        if (m_shouldResolveNestingForSheet) {
+             const CSSSelectorList* parentResolvedSelectorList = nullptr;
+             if (m_selectorListStack.size())
+                 parentResolvedSelectorList =  m_selectorListStack.last();
+@@ -236,6 +237,8 @@ void RuleSetBuilder::addChildRule(Ref<StyleRuleBase> rule)
+ 
+ void RuleSetBuilder::addRulesFromSheetContents(const StyleSheetContents& sheet)
+ {
++    auto nestingResolveScope = SetForScope { m_shouldResolveNestingForSheet, m_builderShouldResolveNesting == ShouldResolveNesting::Yes && !sheet.hasResolvedNesting() };
++
+     for (auto& rule : sheet.layerRulesBeforeImportRules())
+         registerLayers(rule->nameList());
+ 
+@@ -262,6 +265,9 @@ void RuleSetBuilder::addRulesFromSheetContents(const StyleSheetContents& sheet)
+     }
+ 
+     addChildRules(sheet.childRules());
++
++    if (m_shouldResolveNestingForSheet)
++        sheet.setHasResolvedNesting(true);
+ }
+ 
+ void RuleSetBuilder::resolveSelectorListWithNesting(StyleRuleWithNesting& rule)
+@@ -293,7 +299,7 @@ void RuleSetBuilder::addStyleRuleWithSelectorList(const CSSSelectorList& selecto
+ 
+ void RuleSetBuilder::addStyleRule(StyleRuleWithNesting& rule)
+ {
+-    if (m_shouldResolveNesting == ShouldResolveNesting::Yes)
++    if (m_shouldResolveNestingForSheet)
+         resolveSelectorListWithNesting(rule);
+ 
+     auto& selectorList = rule.selectorList();
+diff --git a/Source/WebCore/style/RuleSetBuilder.h b/Source/WebCore/style/RuleSetBuilder.h
+index b0970feab058..15c574e65753 100644
+--- a/Source/WebCore/style/RuleSetBuilder.h
++++ b/Source/WebCore/style/RuleSetBuilder.h
+@@ -86,7 +86,8 @@ private:
+     HashMap<CascadeLayerName, RuleSet::CascadeLayerIdentifier> m_cascadeLayerIdentifierMap;
+     RuleSet::CascadeLayerIdentifier m_currentCascadeLayerIdentifier { 0 };
+     Vector<const CSSSelectorList*> m_selectorListStack;
+-    const ShouldResolveNesting m_shouldResolveNesting { ShouldResolveNesting::No };
++    const ShouldResolveNesting m_builderShouldResolveNesting { ShouldResolveNesting::No };
++    bool m_shouldResolveNestingForSheet { false };
+ 
+     RuleSet::ContainerQueryIdentifier m_currentContainerQueryIdentifier { 0 };
+     RuleSet::ScopeRuleIdentifier m_currentScopeIdentifier { 0 };
+diff --git a/Source/WebCore/style/StyleScope.cpp b/Source/WebCore/style/StyleScope.cpp
+index ea7a22065dff..491fff251348 100644
+--- a/Source/WebCore/style/StyleScope.cpp
++++ b/Source/WebCore/style/StyleScope.cpp
+@@ -51,6 +51,7 @@
+ #include "SVGElementTypeHelpers.h"
+ #include "SVGStyleElement.h"
+ #include "Settings.h"
++#include "ScriptDisallowedScope.h"
+ #include "ShadowRoot.h"
+ #include "StyleBuilder.h"
+ #include "StyleInvalidator.h"
+@@ -111,6 +112,7 @@ void Scope::createDocumentResolver()
+     ASSERT(!m_shadowRoot);
+ 
+     SetForScope isUpdatingStyleResolver { m_isUpdatingStyleResolver, true };
++    ScriptDisallowedScope::InMainThread scriptDisallowedScope;
+ 
+     m_resolver = Resolver::create(m_document, Resolver::ScopeType::Document);
+ 
+@@ -130,16 +132,23 @@ void Scope::createOrFindSharedShadowTreeResolver()
+ 
+     auto key = makeResolverSharingKey();
+ 
+-    auto result = documentScope().m_sharedShadowTreeResolvers.ensure(WTFMove(key), [&] {
++    if (RefPtr existingResolver = documentScope().m_sharedShadowTreeResolvers.get(key)) {
++        m_resolver = WTFMove(existingResolver);
++        m_resolver->setSharedBetweenShadowTrees();
++        return;
++    }
++
++    {
+         SetForScope isUpdatingStyleResolver { m_isUpdatingStyleResolver, true };
++        ScriptDisallowedScope::InMainThread scriptDisallowedScope;
+ 
+         m_resolver = Resolver::create(m_document, Resolver::ScopeType::ShadowTree);
+ 
+         m_resolver->ruleSets().setUsesSharedUserStyle(!isForUserAgentShadowTree());
+         m_resolver->appendAuthorStyleSheets(m_activeStyleSheets);
++    }
+ 
+-        return Ref { *m_resolver };
+-    });
++    auto result = documentScope().m_sharedShadowTreeResolvers.add(WTFMove(key), Ref { *m_resolver });
+ 
+     if (!result.isNewEntry) {
+         m_resolver = result.iterator->value.ptr();
+@@ -607,6 +616,7 @@ void Scope::updateResolver(Vector<RefPtr<CSSStyleSheet>>& activeStyleSheets, Res
+         unshareShadowTreeResolverBeforeMutation();
+ 
+     SetForScope isUpdatingStyleResolver { m_isUpdatingStyleResolver, true };
++    ScriptDisallowedScope::InMainThread scriptDisallowedScope;
+ 
+     if (updateType == ResolverUpdateType::Reset) {
+         customPropertyRegistry().clearRegisteredFromStylesheets();
+diff --git a/Source/WebCore/svg/SVGAnimateElementBase.cpp b/Source/WebCore/svg/SVGAnimateElementBase.cpp
+index d704b59edef7..cdc5a0d79cf0 100644
+--- a/Source/WebCore/svg/SVGAnimateElementBase.cpp
++++ b/Source/WebCore/svg/SVGAnimateElementBase.cpp
+@@ -173,11 +173,12 @@ void SVGAnimateElementBase::calculateAnimatedValue(float progress, unsigned repe
+ 
+ void SVGAnimateElementBase::applyResultsToTarget()
+ {
+-    if (!targetElement())
++    RefPtr target = targetElement();
++    if (!target)
+         return;
+ 
+-    if (auto* animator = this->animator())
+-        animator->apply(*targetElement());
++    if (RefPtr protectedAnimator = this->animator())
++        protectedAnimator->apply(*target);
+ }
+ 
+ void SVGAnimateElementBase::stopAnimation(SVGElement* targetElement)
+@@ -185,8 +186,8 @@ void SVGAnimateElementBase::stopAnimation(SVGElement* targetElement)
+     if (!targetElement)
+         return;
+ 
+-    if (auto* animator = this->animatorIfExists())
+-        animator->stop(*targetElement);
++    if (RefPtr protectedAnimator = this->animatorIfExists())
++        protectedAnimator->stop(*targetElement);
+ }
+ 
+ std::optional<float> SVGAnimateElementBase::calculateDistance(const String& fromString, const String& toString)
+diff --git a/Source/WebCore/svg/animation/SMILTimeContainer.cpp b/Source/WebCore/svg/animation/SMILTimeContainer.cpp
+index 140d00408397..64ec01183d6b 100644
+--- a/Source/WebCore/svg/animation/SMILTimeContainer.cpp
++++ b/Source/WebCore/svg/animation/SMILTimeContainer.cpp
+@@ -69,9 +69,11 @@ void SMILTimeContainer::unschedule(SVGSMILElement* animation, SVGElement* target
+     ASSERT(animation->timeContainer() == this);
+ 
+     ElementAttributePair key(target, attributeName);
+-    auto& animations = m_scheduledAnimations.find(key)->value;
+-    ASSERT(animations.contains(animation));
+-    animations.removeFirst(animation);
++    auto iterator = m_scheduledAnimations.find(key);
++    if (iterator == m_scheduledAnimations.end())
++        return;
++
++    iterator->value.removeFirst(animation);
+ }
+ 
+ void SMILTimeContainer::notifyIntervalsChanged()
+diff --git a/Source/WebCore/svg/animation/SVGSMILElement.cpp b/Source/WebCore/svg/animation/SVGSMILElement.cpp
+index ee21e7d5cf5a..b37c2a80f614 100644
+--- a/Source/WebCore/svg/animation/SVGSMILElement.cpp
++++ b/Source/WebCore/svg/animation/SVGSMILElement.cpp
+@@ -639,24 +639,28 @@ void SVGSMILElement::setAttributeName(const QualifiedName& attributeName)
+ 
+ void SVGSMILElement::setTargetElement(SVGElement* target)
+ {
+-    if (m_timeContainer && hasValidAttributeName()) {
+-        if (m_targetElement)
+-            m_timeContainer->unschedule(this, m_targetElement.get(), m_attributeName);
++    RefPtr oldTarget = m_targetElement.get();
++
++    if (RefPtr timeContainer = m_timeContainer; timeContainer && hasValidAttributeName()) {
++        if (oldTarget)
++            timeContainer->unschedule(this, oldTarget.get(), m_attributeName);
+         if (target)
+-            m_timeContainer->schedule(this, target, m_attributeName);
++            timeContainer->schedule(this, target, m_attributeName);
+     }
+ 
+-    if (m_targetElement) {
+-        // Clear values that may depend on the previous target.
+-        stopAnimation(m_targetElement.get());
++    // The conditions are resolved against the old target.
++    if (oldTarget)
+         disconnectConditions();
+-    }
+ 
+     // If the animation state is not Inactive, always reset to a clear state before leaving the old target element.
+     if (m_activeState != Inactive)
+         endedActiveInterval();
+ 
++    // stopAnimation() can run script, which has to see the target that was just scheduled.
+     m_targetElement = target;
++
++    if (oldTarget)
++        stopAnimation(oldTarget.get());
+ }
+ 
+ SMILTime SVGSMILElement::elapsed() const
+@@ -1049,8 +1053,8 @@ float SVGSMILElement::calculateAnimationPercentAndRepeat(SMILTime elapsed, unsig
+     SMILTime activeTime = elapsed - m_intervalBegin;
+     SMILTime repeatingDuration = this->repeatingDuration();
+     if (elapsed >= m_intervalEnd || activeTime > repeatingDuration) {
+-        repeat = static_cast<unsigned>(repeatingDuration.value() / simpleDuration.value());
+-        if (!fmod(repeatingDuration.value(), simpleDuration.value()))
++        repeat = clampTo<unsigned>(repeatingDuration.value() / simpleDuration.value());
++        if (repeat && !fmod(repeatingDuration.value(), simpleDuration.value()))
+             --repeat;
+ 
+         double lastActiveDuration = elapsed >= m_intervalEnd ? m_intervalEnd.value() - m_intervalBegin.value() : repeatingDuration.value();
+@@ -1060,7 +1064,7 @@ float SVGSMILElement::calculateAnimationPercentAndRepeat(SMILTime elapsed, unsig
+             return 1.0f;
+         return narrowPrecisionToFloat(percent);
+     }
+-    repeat = static_cast<unsigned>(activeTime.value() / simpleDuration.value());
++    repeat = clampTo<unsigned>(activeTime.value() / simpleDuration.value());
+     SMILTime simpleTime = fmod(activeTime.value(), simpleDuration.value());
+     return narrowPrecisionToFloat(simpleTime.value() / simpleDuration.value());
+ }
+diff --git a/Source/WebCore/worklets/PaintWorkletGlobalScope.cpp b/Source/WebCore/worklets/PaintWorkletGlobalScope.cpp
+index 2907789a4643..8c343e8c195e 100644
+--- a/Source/WebCore/worklets/PaintWorkletGlobalScope.cpp
++++ b/Source/WebCore/worklets/PaintWorkletGlobalScope.cpp
+@@ -28,6 +28,8 @@
+ 
+ #if ENABLE(CSS_PAINTING_API)
+ 
++#include "ContentSecurityPolicy.h"
++#include "ContentSecurityPolicyResponseHeaders.h"
+ #include "Document.h"
+ #include "JSCSSPaintCallback.h"
+ #include "JSDOMConvert.h"
+@@ -48,6 +50,8 @@ RefPtr<PaintWorkletGlobalScope> PaintWorkletGlobalScope::tryCreate(Document& doc
+         return nullptr;
+     auto scope = adoptRef(*new PaintWorkletGlobalScope(document, vm.releaseNonNull(), WTFMove(code)));
+     scope->addToContextsMap();
++    if (CheckedPtr policy = document.contentSecurityPolicy())
++        scope->checkedContentSecurityPolicy()->didReceiveHeaders(policy->responseHeaders(), String { });
+     return scope;
+ }
+ 
+diff --git a/Source/WebCore/xml/XMLSerializer.cpp b/Source/WebCore/xml/XMLSerializer.cpp
+index f02fb2da8cc3..7054f5725276 100644
+--- a/Source/WebCore/xml/XMLSerializer.cpp
++++ b/Source/WebCore/xml/XMLSerializer.cpp
+@@ -26,7 +26,7 @@ namespace WebCore {
+ 
+ String XMLSerializer::serializeToString(Node& node)
+ {
+-    return serializeFragment(node, SerializedNodes::SubtreeIncludingNode, nullptr, ResolveURLs::No, SerializationSyntax::XML);
++    return serializeFragment(node, SerializedNodes::SubtreeIncludingNode, nullptr, ResolveURLs::NoExcludingURLsForPrivacy, SerializationSyntax::XML);
+ }
+ 
+ } // namespace WebCore
+diff --git a/Source/WebCore/xml/parser/XMLDocumentParserLibxml2.cpp b/Source/WebCore/xml/parser/XMLDocumentParserLibxml2.cpp
+index e8f09a427f5b..e80fd92ff731 100644
+--- a/Source/WebCore/xml/parser/XMLDocumentParserLibxml2.cpp
++++ b/Source/WebCore/xml/parser/XMLDocumentParserLibxml2.cpp
+@@ -804,24 +804,22 @@ void XMLDocumentParser::startElementNs(const xmlChar* xmlLocalName, const xmlCha
+         }
+     }
+ 
++    // Copy everything libxml2 owns before any code that can run script.
++    Vector<Attribute> prefixedAttributes;
++    bool success = handleNamespaceAttributes(prefixedAttributes, libxmlNamespaces, numNamespaces) && handleElementAttributes(prefixedAttributes, libxmlAttributes, numAttributes);
++
+     std::optional<ThrowOnDynamicMarkupInsertionCountIncrementer> markupInsertionCountIncrementer;
+     std::optional<CustomElementReactionStack> customElementReactionStack;
+     if (UNLIKELY(willConstructCustomElement)) {
+         markupInsertionCountIncrementer.emplace(m_currentNode->document());
+-        m_currentNode->document().eventLoop().performMicrotaskCheckpoint();
++        Ref { m_currentNode->document() }->eventLoop().performMicrotaskCheckpoint();
++        if (isStopped() || !m_currentNode)
++            return;
+         customElementReactionStack.emplace(m_currentNode->document().globalObject());
+     }
+ 
+     auto newElement = m_currentNode->document().createElement(qName, true);
+ 
+-    Vector<Attribute> prefixedAttributes;
+-    if (!handleNamespaceAttributes(prefixedAttributes, libxmlNamespaces, numNamespaces)) {
+-        setAttributes(newElement.ptr(), prefixedAttributes, parserContentPolicy());
+-        stopParsing();
+-        return;
+-    }
+-
+-    bool success = handleElementAttributes(prefixedAttributes, libxmlAttributes, numAttributes);
+     setAttributes(newElement.ptr(), prefixedAttributes, parserContentPolicy());
+     if (!success) {
+         stopParsing();

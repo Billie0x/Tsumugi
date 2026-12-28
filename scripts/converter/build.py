@@ -93,6 +93,7 @@ class Builder:
         self.support_exports = set()
         self.hidden_exports = set()
         self.named_functions = {}
+        self.code_room = 0
         self.skip_system_deps = False
         self.arm64e = False
         self.needed_libs = set()
@@ -1324,7 +1325,9 @@ class Builder:
         text = im.segment('__TEXT')
         segs = []
 
-        text_vm_end = align(self.text_tail_base + len(self.text_tail), PAGE)
+        # Some iPhones only run the first code segment of a library, so recompiled functions need their room in this one.
+        room_base = align(self.text_tail_base + len(self.text_tail), 16)
+        text_vm_end = align(room_base + self.code_room, PAGE)
         tbuf = self.segment_bytes(self.base, text_vm_end, [(text.vmaddr, self.text_end)])
         cs = self.code_base - self.base
         tbuf[cs:cs + len(self.code_bytes)] = self.code_bytes
@@ -1350,6 +1353,9 @@ class Builder:
                 x['r1'] = x['r2'] = 0
         tsects.append(dict(sectname='__tsumugi_tail', segname='__TEXT', addr=self.text_tail_base,
                            size=len(self.text_tail), align=4, flags=0x80000400, r1=0, r2=0))
+        if self.code_room:
+            tsects.append(dict(sectname='__tsumugi_fixes', segname='__TEXT', addr=room_base,
+                               size=text_vm_end - room_base, align=4, flags=0x80000400, r1=0, r2=0))
         segs.append(dict(name='__TEXT', vmaddr=self.base, vmsize=text_vm_end - self.base, data=tbuf, prot=5, sects=tsects))
 
         for g in self.groups:
@@ -2085,6 +2091,7 @@ def main():
         b.texts = cfg.get('texts', {})
         b.hidden_exports = set(cfg.get('hidden_exports', []))
         b.disabled = [(function_address(c, cfg['cache'], job['path'], symbol), DISABLED[result]) for symbol, result in job.get('disabled_functions', {}).items()]
+        b.code_room = job.get('code_room', 0)
         b.named_functions = {name: function_address(c, cfg['cache'], job['path'], symbol) for name, symbol in job.get('named_functions', {}).items()}
         data = b.build()
         if b.compact:

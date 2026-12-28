@@ -23,6 +23,7 @@
    "path": "/System/Library/Frameworks/WebKit.framework/WebKit",
    "name": "@loader_path/TsumugiWebKit.dylib",
    "out": "build/libraries/{system}/TsumugiWebKit.{arch}.dylib",
+   "code_room": 65536,
    "disabled_functions": {
     "__ZN6WebKit15WebChromeClient18createWorkerClientERN3WTF24SerialFunctionDispatcherE": "empty",
     "__ZN6WebKit15LibWebRTCCodecs18initializeIfNeededEv": "return",
@@ -41,6 +42,7 @@
    "path": "/System/Library/PrivateFrameworks/WebCore.framework/WebCore",
    "name": "@loader_path/TsumugiWebCore.dylib",
    "out": "build/libraries/{system}/TsumugiWebCore.{arch}.dylib",
+   "code_room": 524288,
    "disabled_functions": {
     "__ZN3PAL44canLoad_VideoToolbox_VTRestrictVideoDecodersEv": "false"
    }
@@ -63,7 +65,8 @@
   {
    "path": "/System/Library/PrivateFrameworks/WebCore.framework/Frameworks/libANGLE-shared.dylib",
    "name": "@loader_path/TsumugiANGLE.dylib",
-   "out": "build/libraries/{system}/TsumugiANGLE.{arch}.dylib"
+   "out": "build/libraries/{system}/TsumugiANGLE.{arch}.dylib",
+   "code_room": 32768
   },
   {
    "path": "/System/Library/PrivateFrameworks/WebCore.framework/Frameworks/libwebrtc.dylib",

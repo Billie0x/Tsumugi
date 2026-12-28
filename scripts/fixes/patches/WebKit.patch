@@ -1,0 +1,1030 @@
+diff --git a/Source/WebKit/GPUProcess/media/RemoteImageDecoderAVFProxy.cpp b/Source/WebKit/GPUProcess/media/RemoteImageDecoderAVFProxy.cpp
+index 5e13376d60c9..af68e2f0096a 100644
+--- a/Source/WebKit/GPUProcess/media/RemoteImageDecoderAVFProxy.cpp
++++ b/Source/WebKit/GPUProcess/media/RemoteImageDecoderAVFProxy.cpp
+@@ -48,24 +48,20 @@ RemoteImageDecoderAVFProxy::RemoteImageDecoderAVFProxy(GPUConnectionToWebProcess
+ {
+ }
+ 
+-void RemoteImageDecoderAVFProxy::createDecoder(const IPC::SharedBufferReference& data, const String& mimeType, CompletionHandler<void(std::optional<ImageDecoderIdentifier>&&)>&& completionHandler)
++static IPC::SharedBufferReference privateCopy(const IPC::SharedBufferReference& data)
+ {
+-    auto imageDecoder = ImageDecoderAVFObjC::create(data.isNull() ? SharedBuffer::create() : data.unsafeBuffer().releaseNonNull(), mimeType, AlphaOption::Premultiplied, GammaAndColorProfileOption::Ignored, m_resourceOwner);
+-
+-    std::optional<ImageDecoderIdentifier> imageDecoderIdentifier;
+-    if (!imageDecoder)
+-        return completionHandler(WTFMove(imageDecoderIdentifier));
+-
+-    auto identifier = ImageDecoderIdentifier::generate();
+-    m_imageDecoders.add(identifier, imageDecoder.copyRef());
++    // The page's process can still change the memory it shared.
++    if (data.isNull())
++        return { };
++    return IPC::SharedBufferReference(SharedBuffer::create(data.data(), data.size()));
++}
+ 
+-    imageDecoder->setEncodedDataStatusChangeCallback([proxy = WeakPtr<MessageReceiver> { *this },  identifier](auto) mutable {
+-        if (proxy)
+-            static_cast<RemoteImageDecoderAVFProxy*>(proxy.get())->encodedDataStatusChanged(identifier);
+-    });
++// Apple's own version of the next function.
++void originalCreateDecoder(RemoteImageDecoderAVFProxy&, const IPC::SharedBufferReference&, const String&, CompletionHandler<void(std::optional<ImageDecoderIdentifier>&&)>&&) asm("__TsumugiOriginal__ZN6WebKit26RemoteImageDecoderAVFProxy13createDecoderERKN3IPC21SharedBufferReferenceERKN3WTF6StringEONS5_17CompletionHandlerIFvONSt3__18optionalINS5_23ObjectIdentifierGenericIN7WebCore26ImageDecoderIdentifierTypeENS5_38ObjectIdentifierMainThreadAccessTraitsEEEEEEEE");
+ 
+-    imageDecoderIdentifier = identifier;
+-    completionHandler(WTFMove(imageDecoderIdentifier));
++void RemoteImageDecoderAVFProxy::createDecoder(const IPC::SharedBufferReference& data, const String& mimeType, CompletionHandler<void(std::optional<ImageDecoderIdentifier>&&)>&& completionHandler)
++{
++    originalCreateDecoder(*this, privateCopy(data), mimeType, WTFMove(completionHandler));
+ }
+ 
+ void RemoteImageDecoderAVFProxy::deleteDecoder(ImageDecoderIdentifier identifier)
+@@ -97,24 +93,12 @@ void RemoteImageDecoderAVFProxy::setExpectedContentSize(ImageDecoderIdentifier i
+     m_imageDecoders.get(identifier)->setExpectedContentSize(expectedContentSize);
+ }
+ 
++// Apple's own version of the next function.
++void originalSetData(RemoteImageDecoderAVFProxy&, ImageDecoderIdentifier, const IPC::SharedBufferReference&, bool, CompletionHandler<void(size_t, const IntSize&, bool, std::optional<Vector<ImageDecoder::FrameInfo>>&&)>&&) asm("__TsumugiOriginal__ZN6WebKit26RemoteImageDecoderAVFProxy7setDataEN3WTF23ObjectIdentifierGenericIN7WebCore26ImageDecoderIdentifierTypeENS1_38ObjectIdentifierMainThreadAccessTraitsEEERKN3IPC21SharedBufferReferenceEbONS1_17CompletionHandlerIFvmRKNS3_7IntSizeEbONSt3__18optionalINS1_6VectorINS3_21ImageDecoderFrameInfoELm0ENS1_15CrashOnOverflowELm16ENS1_10FastMallocEEEEEEEE");
++
+ void RemoteImageDecoderAVFProxy::setData(ImageDecoderIdentifier identifier, const IPC::SharedBufferReference& data, bool allDataReceived, CompletionHandler<void(size_t frameCount, const IntSize& size, bool hasTrack, std::optional<Vector<ImageDecoder::FrameInfo>>&&)>&& completionHandler)
+ {
+-    ASSERT(m_imageDecoders.contains(identifier));
+-    if (!m_imageDecoders.contains(identifier)) {
+-        completionHandler(0, { }, false, std::nullopt);
+-        return;
+-    }
+-
+-    auto imageDecoder = m_imageDecoders.get(identifier);
+-    imageDecoder->setData(data.isNull() ? SharedBuffer::create() : data.unsafeBuffer().releaseNonNull(), allDataReceived);
+-
+-    auto frameCount = imageDecoder->frameCount();
+-
+-    std::optional<Vector<ImageDecoder::FrameInfo>> frameInfos;
+-    if (frameCount)
+-        frameInfos = imageDecoder->frameInfos();
+-
+-    completionHandler(frameCount, imageDecoder->size(), imageDecoder->hasTrack(), WTFMove(frameInfos));
++    originalSetData(*this, identifier, privateCopy(data), allDataReceived, WTFMove(completionHandler));
+ }
+ 
+ void RemoteImageDecoderAVFProxy::createFrameImageAtIndex(ImageDecoderIdentifier identifier, size_t index, CompletionHandler<void(std::optional<WebKit::ShareableBitmap::Handle>&&)>&& completionHandler)
+diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
+index 1820f9cef26b..057deb7bddf6 100644
+--- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
++++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
+@@ -420,56 +420,13 @@ bool NetworkConnectionToWebProcess::didReceiveSyncMessage(IPC::Connection& conne
+     return false;
+ }
+ 
++// Apple's own version of the next function.
++void originalDidClose(NetworkConnectionToWebProcess&, IPC::Connection&) asm("__TsumugiOriginal__ZN6WebKit29NetworkConnectionToWebProcess8didCloseERN3IPC10ConnectionE");
++
+ void NetworkConnectionToWebProcess::didClose(IPC::Connection& connection)
+ {
+-    m_swContextConnection = nullptr;
+-    m_sharedWorkerContextConnection = nullptr;
+-
+-    // Protect ourself as we might be otherwise be deleted during this function.
+-    Ref<NetworkConnectionToWebProcess> protector(*this);
+-
+-#if OS(DARWIN)
+-    CONNECTION_RELEASE_LOG(Loading, "didClose: WebProcess (%d) closed its connection. Aborting related loaders.", connection.remoteProcessID());
+-#else
+-    CONNECTION_RELEASE_LOG(Loading, "didClose: WebProcess closed its connection. Aborting related loaders.");
+-#endif
+-
+-    while (!m_networkResourceLoaders.isEmpty())
+-        m_networkResourceLoaders.begin()->value->abort();
+-
+-    if (auto* networkSession = this->networkSession()) {
+-        networkSession->broadcastChannelRegistry().removeConnection(connection);
+-        for (auto& [url, topOrigin] : m_blobURLs)
+-            networkSession->blobRegistry().unregisterBlobURL(url, topOrigin);
+-        for (auto& [urlAndOrigin, count] : m_blobURLHandles) {
+-            auto& [url, topOrigin] = urlAndOrigin;
+-            for (unsigned i = 0; i < count; ++i)
+-                networkSession->blobRegistry().unregisterBlobURLHandle(url, topOrigin);
+-        }
+-    }
+-
+-    // All trackers of resources that were in the middle of being loaded were
+-    // stopped with the abort() calls above, but we still need to sweep up the
+-    // root activity trackers.
+-    stopAllNetworkActivityTracking();
+-
+-    m_networkProcess->connectionToWebProcessClosed(connection, m_sessionID);
+-
+-    m_networkProcess->removeNetworkConnectionToWebProcess(*this);
+-
+-#if USE(LIBWEBRTC)
+-    if (m_rtcProvider) {
+-        m_rtcProvider->close();
+-        m_rtcProvider = nullptr;
+-    }
+-#endif
+-
+-    unregisterSWConnection();
+-    unregisterSharedWorkerConnection();
+-
+-#if ENABLE(APPLE_PAY_REMOTE_UI)
+-    m_paymentCoordinator = nullptr;
+-#endif
++    removeAllowedBlobFiles(connection.uniqueID());
++    originalDidClose(*this, connection);
+ }
+ 
+ void NetworkConnectionToWebProcess::didReceiveInvalidMessage(IPC::Connection&, IPC::MessageName messageName)
+@@ -911,16 +868,58 @@ void NetworkConnectionToWebProcess::allCookiesDeleted()
+ 
+ #endif
+ 
+-void NetworkConnectionToWebProcess::registerInternalFileBlobURL(const URL& url, const String& path, const String& replacementPath, SandboxExtension::Handle&& extensionHandle, const String& contentType)
++static String resolvedPath(const String& path)
+ {
+-    NETWORK_PROCESS_MESSAGE_CHECK(!url.isEmpty());
++    // The file may not exist yet, so resolve the part that does.
++    String existingPath = path;
++    while (!existingPath.isEmpty() && !FileSystem::fileExists(existingPath)) {
++        auto parentPath = FileSystem::parentPath(existingPath);
++        if (parentPath == existingPath)
++            return path;
++        existingPath = WTFMove(parentPath);
++    }
++    return makeString(FileSystem::realPath(existingPath), StringView(path).substring(existingPath.length()));
++}
+ 
+-    auto* session = networkSession();
+-    if (!session)
+-        return;
++static bool isInFolder(const String& path, const String& folder)
++{
++    if (folder.isEmpty())
++        return false;
++    auto resolvedFolder = resolvedPath(folder);
++    return path == resolvedFolder || path.startsWith(resolvedFolder.endsWith('/') ? resolvedFolder : makeString(resolvedFolder, '/'));
++}
+ 
+-    m_blobURLs.add({ url, std::nullopt });
+-    session->blobRegistry().registerInternalFileBlobURL(url, BlobDataFileReferenceWithSandboxExtension::create(path, replacementPath, SandboxExtension::create(WTFMove(extensionHandle))), contentType);
++static bool isStoredDataOfOthers(NetworkSession& session, IPC::Connection::UniqueID connection, const String& path)
++{
++    if (path.isEmpty() || isBlobFileAllowed(connection, path))
++        return false;
++
++    auto resolved = resolvedPath(path);
++    if (resolved.contains("/../"_s) || resolved.endsWith("/.."_s))
++        return true;
++
++    if (isInFolder(resolved, session.resourceLoadStatisticsDirectory()))
++        return true;
++
++    for (auto* folder : session.storageManager().storagePaths()) {
++        if (isInFolder(resolved, *folder))
++            return true;
++    }
++    return false;
++}
++
++// Apple's own version of the next function.
++void originalRegisterInternalFileBlobURL(NetworkConnectionToWebProcess&, const URL&, const String&, const String&, SandboxExtension::Handle&&, const String&) asm("__TsumugiOriginal__ZN6WebKit29NetworkConnectionToWebProcess27registerInternalFileBlobURLERKN3WTF3URLERKNS1_6StringES7_ONS_22SandboxExtensionHandleES7_");
++
++void NetworkConnectionToWebProcess::registerInternalFileBlobURL(const URL& url, const String& path, const String& replacementPath, SandboxExtension::Handle&& extensionHandle, const String& contentType)
++{
++    if (auto* session = networkSession()) {
++        auto connection = m_connection->uniqueID();
++        if (isStoredDataOfOthers(*session, connection, path) || isStoredDataOfOthers(*session, connection, replacementPath))
++            return;
++    }
++
++    originalRegisterInternalFileBlobURL(*this, url, path, replacementPath, WTFMove(extensionHandle), contentType);
+ }
+ 
+ void NetworkConnectionToWebProcess::registerInternalBlobURL(const URL& url, Vector<BlobPart>&& blobParts, const String& contentType)
+@@ -943,16 +942,18 @@ void NetworkConnectionToWebProcess::registerBlobURL(const URL& url, const URL& s
+     session->blobRegistry().registerBlobURL(url, srcURL, WTFMove(policyContainer), topOrigin);
+ }
+ 
++// Apple's own version of the next function.
++void originalRegisterInternalBlobURLOptionallyFileBacked(NetworkConnectionToWebProcess&, const URL&, const URL&, const String&, const String&) asm("__TsumugiOriginal__ZN6WebKit29NetworkConnectionToWebProcess43registerInternalBlobURLOptionallyFileBackedERKN3WTF3URLES4_RKNS1_6StringES7_");
++
+ void NetworkConnectionToWebProcess::registerInternalBlobURLOptionallyFileBacked(const URL& url, const URL& srcURL, const String& fileBackedPath, const String& contentType)
+ {
+-    NETWORK_PROCESS_MESSAGE_CHECK(!url.isEmpty() && !srcURL.isEmpty() && !fileBackedPath.isEmpty());
+-
+     auto* session = networkSession();
+-    if (!session)
++    if (session && isStoredDataOfOthers(*session, m_connection->uniqueID(), fileBackedPath)) {
++        registerBlobURL(url, srcURL, { }, std::nullopt);
+         return;
++    }
+ 
+-    m_blobURLs.add({ url, std::nullopt });
+-    session->blobRegistry().registerInternalBlobURLOptionallyFileBacked(url, srcURL, BlobDataFileReferenceWithSandboxExtension::create(fileBackedPath), contentType, { });
++    originalRegisterInternalBlobURLOptionallyFileBacked(*this, url, srcURL, fileBackedPath, contentType);
+ }
+ 
+ void NetworkConnectionToWebProcess::registerInternalBlobURLForSlice(const URL& url, const URL& srcURL, int64_t start, int64_t end, const String& contentType)
+diff --git a/Source/WebKit/NetworkProcess/NetworkLoadChecker.cpp b/Source/WebKit/NetworkProcess/NetworkLoadChecker.cpp
+index b246fecb815e..45400ae57155 100644
+--- a/Source/WebKit/NetworkProcess/NetworkLoadChecker.cpp
++++ b/Source/WebKit/NetworkProcess/NetworkLoadChecker.cpp
+@@ -250,40 +250,24 @@ auto NetworkLoadChecker::accessControlErrorForValidationHandler(String&& message
+     return ResourceError { String { }, 0, m_url, WTFMove(message), ResourceError::Type::AccessControl };
+ }
+ 
++// Apple's own version of the next function.
++void originalCheckRequest(NetworkLoadChecker&, ResourceRequest&&, ContentSecurityPolicyClient*, NetworkLoadChecker::ValidationHandler&&) asm("__TsumugiOriginal__ZN6WebKit18NetworkLoadChecker12checkRequestEON7WebCore15ResourceRequestEPNS1_27ContentSecurityPolicyClientEON3WTF17CompletionHandlerIFvONSt3__17variantIJS2_NS0_18RedirectionTripletENS1_13ResourceErrorEEEEEEE");
++
+ void NetworkLoadChecker::checkRequest(ResourceRequest&& request, ContentSecurityPolicyClient* client, ValidationHandler&& handler)
+ {
+-    ResourceRequest originalRequest = request;
++    bool isWorklet = m_options.destination == FetchOptions::Destination::Audioworklet || m_options.destination == FetchOptions::Destination::Paintworklet;
++    if (CheckedPtr contentSecurityPolicy = isWorklet ? this->contentSecurityPolicy() : nullptr) {
++        if (isRedirected())
++            contentSecurityPolicy->upgradeInsecureRequestIfNeeded(request, ContentSecurityPolicy::InsecureRequestType::Load);
+ 
+-    if (CheckedPtr contentSecurityPolicy = this->contentSecurityPolicy()) {
+-        if (this->isRedirected()) {
+-            auto type = m_options.mode == FetchOptions::Mode::Navigate ? ContentSecurityPolicy::InsecureRequestType::Navigation : ContentSecurityPolicy::InsecureRequestType::Load;
+-            contentSecurityPolicy->upgradeInsecureRequestIfNeeded(request, type);
+-        }
+-        if (!this->isAllowedByContentSecurityPolicy(request, client)) {
++        if (!isAllowedByContentSecurityPolicy(request, client)) {
+             contentSecurityPolicy = nullptr;
+-            handler(this->accessControlErrorForValidationHandler("Blocked by Content Security Policy."_s));
++            handler(accessControlErrorForValidationHandler("Blocked by Content Security Policy."_s));
+             return;
+         }
+     }
+ 
+-#if ENABLE(CONTENT_EXTENSIONS)
+-    this->processContentRuleListsForLoad(WTFMove(request), [weakThis = WeakPtr { *this }, handler = WTFMove(handler), originalRequest = WTFMove(originalRequest)](auto&& result) mutable {
+-        if (!result.has_value()) {
+-            ASSERT(result.error().isCancellation());
+-            handler(WTFMove(result.error()));
+-            return;
+-        }
+-        if (!weakThis)
+-            return handler({ ResourceError { ResourceError::Type::Cancellation }});
+-        if (result.value().results.summary.blockedLoad) {
+-            handler(weakThis->accessControlErrorForValidationHandler("Blocked by content extension"_s));
+-            return;
+-        }
+-        weakThis->continueCheckingRequestOrDoSyntheticRedirect(WTFMove(originalRequest), WTFMove(result.value().request), WTFMove(handler));
+-    });
+-#else
+-    this->continueCheckingRequestOrDoSyntheticRedirect(WTFMove(originalRequest), WTFMove(request), WTFMove(handler));
+-#endif
++    originalCheckRequest(*this, WTFMove(request), client, WTFMove(handler));
+ }
+ 
+ void NetworkLoadChecker::continueCheckingRequestOrDoSyntheticRedirect(ResourceRequest&& originalRequest, ResourceRequest&& currentRequest, ValidationHandler&& handler)
+@@ -310,6 +294,7 @@ bool NetworkLoadChecker::isAllowedByContentSecurityPolicy(const ResourceRequest&
+     switch (m_options.destination) {
+     case FetchOptions::Destination::Audioworklet:
+     case FetchOptions::Destination::Paintworklet:
++        return contentSecurityPolicy->allowScriptFromSource(request.url(), redirectResponseReceived, preRedirectURL);
+     case FetchOptions::Destination::Worker:
+     case FetchOptions::Destination::Serviceworker:
+     case FetchOptions::Destination::Sharedworker:
+diff --git a/Source/WebKit/NetworkProcess/NetworkSession.h b/Source/WebKit/NetworkProcess/NetworkSession.h
+index d687a89f521b..390a5acf5dc5 100644
+--- a/Source/WebKit/NetworkProcess/NetworkSession.h
++++ b/Source/WebKit/NetworkProcess/NetworkSession.h
+@@ -224,6 +224,7 @@ public:
+     WebSharedWorkerServer& ensureSharedWorkerServer();
+ 
+     NetworkStorageManager& storageManager() { return m_storageManager.get(); }
++    const String& resourceLoadStatisticsDirectory() const { return m_resourceLoadStatisticsDirectory; }
+     Ref<NetworkStorageManager> protectedStorageManager();
+     void clearCacheEngine();
+ 
+diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCache.cpp b/Source/WebKit/NetworkProcess/cache/NetworkCache.cpp
+index 98d34ba47cce..9c2f74324105 100644
+--- a/Source/WebKit/NetworkProcess/cache/NetworkCache.cpp
++++ b/Source/WebKit/NetworkProcess/cache/NetworkCache.cpp
+@@ -153,12 +153,20 @@ void Cache::updateCapacity()
+     m_storage->setCapacity(newCapacity);
+ }
+ 
++static String cachePartition(const WebCore::ResourceRequest& request)
++{
++    auto firstPartyHost = request.firstPartyForCookies().host();
++    if (request.cachePartition().isEmpty() || firstPartyHost.isEmpty())
++        return request.cachePartition();
++    return WebCore::ResourceRequest::partitionName(firstPartyHost.toString());
++}
++
+ Key Cache::makeCacheKey(const WebCore::ResourceRequest& request)
+ {
+     // FIXME: This implements minimal Range header disk cache support. We don't parse
+     // ranges so only the same exact range request will be served from the cache.
+     String range = request.httpHeaderField(WebCore::HTTPHeaderName::Range);
+-    return { request.cachePartition(), resourceType(), range, request.url().stringWithoutFragmentIdentifier(), m_storage->salt() };
++    return { cachePartition(request), resourceType(), range, request.url().stringWithoutFragmentIdentifier(), m_storage->salt() };
+ }
+ 
+ static bool cachePolicyAllowsExpired(WebCore::ResourceRequestCachePolicy policy)
+diff --git a/Source/WebKit/NetworkProcess/storage/FileSystemStorageHandle.cpp b/Source/WebKit/NetworkProcess/storage/FileSystemStorageHandle.cpp
+index 21ebe4abb841..de05dec126a9 100644
+--- a/Source/WebKit/NetworkProcess/storage/FileSystemStorageHandle.cpp
++++ b/Source/WebKit/NetworkProcess/storage/FileSystemStorageHandle.cpp
+@@ -75,6 +75,11 @@ FileSystemStorageHandle::FileSystemStorageHandle(FileSystemStorageManager& manag
+     ASSERT(!m_path.isEmpty());
+ }
+ 
++std::optional<IPC::Connection::UniqueID> FileSystemStorageHandle::connection() const
++{
++    return m_manager ? m_manager->connectionForHandle(m_identifier) : std::nullopt;
++}
++
+ void FileSystemStorageHandle::close()
+ {
+     if (!m_manager)
+diff --git a/Source/WebKit/NetworkProcess/storage/FileSystemStorageHandle.h b/Source/WebKit/NetworkProcess/storage/FileSystemStorageHandle.h
+index 06c778f76466..b95e716e18e4 100644
+--- a/Source/WebKit/NetworkProcess/storage/FileSystemStorageHandle.h
++++ b/Source/WebKit/NetworkProcess/storage/FileSystemStorageHandle.h
+@@ -48,6 +48,7 @@ public:
+ 
+     WebCore::FileSystemHandleIdentifier identifier() const { return m_identifier; }
+     const String& path() const { return m_path; }
++    std::optional<IPC::Connection::UniqueID> connection() const;
+     Type type() const { return m_type; }
+     uint64_t allocatedUnusedCapacity();
+ 
+diff --git a/Source/WebKit/NetworkProcess/storage/FileSystemStorageManager.cpp b/Source/WebKit/NetworkProcess/storage/FileSystemStorageManager.cpp
+index 1d127cb5802a..f82cc84d46e1 100644
+--- a/Source/WebKit/NetworkProcess/storage/FileSystemStorageManager.cpp
++++ b/Source/WebKit/NetworkProcess/storage/FileSystemStorageManager.cpp
+@@ -126,6 +126,15 @@ void FileSystemStorageManager::closeHandle(FileSystemStorageHandle& handle)
+     m_registry.unregisterHandle(identifier);
+ }
+ 
++std::optional<IPC::Connection::UniqueID> FileSystemStorageManager::connectionForHandle(WebCore::FileSystemHandleIdentifier identifier) const
++{
++    for (auto& [connection, identifiers] : m_handlesByConnection) {
++        if (identifiers.contains(identifier))
++            return connection;
++    }
++    return std::nullopt;
++}
++
+ void FileSystemStorageManager::connectionClosed(IPC::Connection::UniqueID connection)
+ {
+     ASSERT(!RunLoop::isMain());
+diff --git a/Source/WebKit/NetworkProcess/storage/FileSystemStorageManager.h b/Source/WebKit/NetworkProcess/storage/FileSystemStorageManager.h
+index db0e3eb7cae5..e2e630bc23ca 100644
+--- a/Source/WebKit/NetworkProcess/storage/FileSystemStorageManager.h
++++ b/Source/WebKit/NetworkProcess/storage/FileSystemStorageManager.h
+@@ -46,6 +46,7 @@ public:
+     const String& getPath(WebCore::FileSystemHandleIdentifier);
+     FileSystemStorageHandle::Type getType(WebCore::FileSystemHandleIdentifier);
+     void closeHandle(FileSystemStorageHandle&);
++    std::optional<IPC::Connection::UniqueID> connectionForHandle(WebCore::FileSystemHandleIdentifier) const;
+     void connectionClosed(IPC::Connection::UniqueID);
+     Expected<WebCore::FileSystemHandleIdentifier, FileSystemStorageError> getDirectory(IPC::Connection::UniqueID);
+     bool acquireLockForFile(const String& path, WebCore::FileSystemHandleIdentifier);
+diff --git a/Source/WebKit/NetworkProcess/storage/IDBStorageConnectionToClient.cpp b/Source/WebKit/NetworkProcess/storage/IDBStorageConnectionToClient.cpp
+index fd977eba61eb..f67c7d7f9c7f 100644
+--- a/Source/WebKit/NetworkProcess/storage/IDBStorageConnectionToClient.cpp
++++ b/Source/WebKit/NetworkProcess/storage/IDBStorageConnectionToClient.cpp
+@@ -26,6 +26,7 @@
+ #include "config.h"
+ #include "IDBStorageConnectionToClient.h"
+ 
++#include "NetworkStorageManager.h"
+ #include "WebCoreArgumentCoders.h"
+ #include "WebIDBConnectionToServerMessages.h"
+ #include "WebIDBResult.h"
+@@ -52,6 +53,24 @@ WebCore::IDBServer::IDBConnectionToClient& IDBStorageConnectionToClient::connect
+     return m_connectionToClient;
+ }
+ 
++static Vector<String> resultBlobFilePaths(const WebCore::IDBResultData& resultData)
++{
++    switch (resultData.type()) {
++    case WebCore::IDBResultType::GetRecordSuccess:
++    case WebCore::IDBResultType::OpenCursorSuccess:
++    case WebCore::IDBResultType::IterateCursorSuccess: {
++        auto paths = resultData.getResult().value().blobFilePaths();
++        for (auto& record : resultData.getResult().prefetchedRecords())
++            paths.appendVector(record.value.blobFilePaths());
++        return paths;
++    }
++    case WebCore::IDBResultType::GetAllRecordsSuccess:
++        return resultData.getAllResult().allBlobFilePaths();
++    default:
++        return { };
++    }
++}
++
+ template<class MessageType> void IDBStorageConnectionToClient::didGetResult(const WebCore::IDBResultData& resultData)
+ {
+     if (resultData.type() == WebCore::IDBResultType::Error) {
+@@ -138,14 +157,22 @@ void IDBStorageConnectionToClient::didPutOrAdd(const WebCore::IDBResultData& res
+     IPC::Connection::send(m_connection, Messages::WebIDBConnectionToServer::DidPutOrAdd(resultData), 0);
+ }
+ 
++// Apple's own version of the next function.
++void originalDidGetRecord(IDBStorageConnectionToClient&, const WebCore::IDBResultData&) asm("__TsumugiOriginal__ZN6WebKit28IDBStorageConnectionToClient12didGetRecordERKN7WebCore13IDBResultDataE");
++
+ void IDBStorageConnectionToClient::didGetRecord(const WebCore::IDBResultData& resultData)
+ {
+-    didGetResult<Messages::WebIDBConnectionToServer::DidGetRecord>(resultData);
++    allowBlobFiles(m_connection, resultBlobFilePaths(resultData));
++    originalDidGetRecord(*this, resultData);
+ }
+ 
++// Apple's own version of the next function.
++void originalDidGetAllRecords(IDBStorageConnectionToClient&, const WebCore::IDBResultData&) asm("__TsumugiOriginal__ZN6WebKit28IDBStorageConnectionToClient16didGetAllRecordsERKN7WebCore13IDBResultDataE");
++
+ void IDBStorageConnectionToClient::didGetAllRecords(const WebCore::IDBResultData& resultData)
+ {
+-    didGetResult<Messages::WebIDBConnectionToServer::DidGetAllRecords>(resultData);
++    allowBlobFiles(m_connection, resultBlobFilePaths(resultData));
++    originalDidGetAllRecords(*this, resultData);
+ }
+ 
+ void IDBStorageConnectionToClient::didGetCount(const WebCore::IDBResultData& resultData)
+@@ -158,14 +185,22 @@ void IDBStorageConnectionToClient::didDeleteRecord(const WebCore::IDBResultData&
+     IPC::Connection::send(m_connection, Messages::WebIDBConnectionToServer::DidDeleteRecord(resultData), 0);
+ }
+ 
++// Apple's own version of the next function.
++void originalDidOpenCursor(IDBStorageConnectionToClient&, const WebCore::IDBResultData&) asm("__TsumugiOriginal__ZN6WebKit28IDBStorageConnectionToClient13didOpenCursorERKN7WebCore13IDBResultDataE");
++
+ void IDBStorageConnectionToClient::didOpenCursor(const WebCore::IDBResultData& resultData)
+ {
+-    didGetResult<Messages::WebIDBConnectionToServer::DidOpenCursor>(resultData);
++    allowBlobFiles(m_connection, resultBlobFilePaths(resultData));
++    originalDidOpenCursor(*this, resultData);
+ }
+ 
++// Apple's own version of the next function.
++void originalDidIterateCursor(IDBStorageConnectionToClient&, const WebCore::IDBResultData&) asm("__TsumugiOriginal__ZN6WebKit28IDBStorageConnectionToClient16didIterateCursorERKN7WebCore13IDBResultDataE");
++
+ void IDBStorageConnectionToClient::didIterateCursor(const WebCore::IDBResultData& resultData)
+ {
+-    didGetResult<Messages::WebIDBConnectionToServer::DidIterateCursor>(resultData);
++    allowBlobFiles(m_connection, resultBlobFilePaths(resultData));
++    originalDidIterateCursor(*this, resultData);
+ }
+ 
+ void IDBStorageConnectionToClient::didGetAllDatabaseNamesAndVersions(const WebCore::IDBResourceIdentifier& requestIdentifier, Vector<WebCore::IDBDatabaseNameAndVersion>&& databases)
+diff --git a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
+index 5428ebfb8056..228d5dad18d1 100644
+--- a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
++++ b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
+@@ -855,6 +855,43 @@ void NetworkStorageManager::resolve(WebCore::FileSystemHandleIdentifier identifi
+     completionHandler(handle->resolve(targetIdentifier));
+ }
+ 
++static Lock allowedBlobFilesLock;
++
++static HashMap<IPC::Connection::UniqueID, HashSet<String>>& allowedBlobFiles()
++{
++    static NeverDestroyed<HashMap<IPC::Connection::UniqueID, HashSet<String>>> files;
++    return files;
++}
++
++void allowBlobFiles(IPC::Connection::UniqueID connection, const Vector<String>& paths)
++{
++    if (paths.isEmpty())
++        return;
++
++    Locker locker { allowedBlobFilesLock };
++    auto& files = allowedBlobFiles().ensure(connection, [] {
++        return HashSet<String> { };
++    }).iterator->value;
++
++    for (auto& path : paths) {
++        if (!path.isEmpty() && !files.contains(path))
++            files.add(path.isolatedCopy());
++    }
++}
++
++bool isBlobFileAllowed(IPC::Connection::UniqueID connection, const String& path)
++{
++    Locker locker { allowedBlobFilesLock };
++    auto iterator = allowedBlobFiles().find(connection);
++    return iterator != allowedBlobFiles().end() && iterator->value.contains(path);
++}
++
++void removeAllowedBlobFiles(IPC::Connection::UniqueID connection)
++{
++    Locker locker { allowedBlobFilesLock };
++    allowedBlobFiles().remove(connection);
++}
++
+ void NetworkStorageManager::getFile(WebCore::FileSystemHandleIdentifier identifier, CompletionHandler<void(Expected<String, FileSystemStorageError>)>&& completionHandler)
+ {
+     ASSERT(!RunLoop::isMain());
+@@ -863,6 +900,9 @@ void NetworkStorageManager::getFile(WebCore::FileSystemHandleIdentifier identifi
+     if (!handle)
+         return completionHandler(makeUnexpected(FileSystemStorageError::Unknown));
+ 
++    if (auto connection = handle->connection())
++        allowBlobFiles(*connection, { handle->path() });
++
+     completionHandler(handle->path());
+ }
+ 
+diff --git a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.h b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.h
+index a57e313787a6..56816d1dce1f 100644
+--- a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.h
++++ b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.h
+@@ -82,6 +82,10 @@ class ServiceWorkerStorageManager;
+ class StorageAreaBase;
+ class StorageAreaRegistry;
+ 
++void allowBlobFiles(IPC::Connection::UniqueID, const Vector<String>& paths);
++bool isBlobFileAllowed(IPC::Connection::UniqueID, const String& path);
++void removeAllowedBlobFiles(IPC::Connection::UniqueID);
++
+ class NetworkStorageManager final : public IPC::WorkQueueMessageReceiver {
+ public:
+     static Ref<NetworkStorageManager> create(NetworkProcess&, PAL::SessionID, Markable<WTF::UUID>, IPC::Connection::UniqueID, const String& path, const String& customLocalStoragePath, const String& customIDBStoragePath, const String& customCacheStoragePath, const String& customServiceWorkerStoragePath, uint64_t defaultOriginQuota, std::optional<double> originQuotaRatio, std::optional<double> totalQuotaRatio, std::optional<uint64_t> standardVolumeCapacity, std::optional<uint64_t> volumeCapacityOverride, UnifiedOriginStorageLevel);
+@@ -110,6 +114,7 @@ public:
+     void handleLowMemoryWarning();
+     void syncLocalStorage(CompletionHandler<void()>&&);
+     void registerTemporaryBlobFilePaths(IPC::Connection&, const Vector<String>&);
++    std::array<const String*, 5> storagePaths() const { return { &m_path, &m_customLocalStoragePath, &m_customIDBStoragePath, &m_customCacheStoragePath, &m_customServiceWorkerStoragePath }; }
+     void requestSpace(const WebCore::ClientOrigin&, uint64_t size, CompletionHandler<void(bool)>&&);
+     void resetQuotaForTesting(CompletionHandler<void()>&&);
+     void resetQuotaUpdatedBasedOnUsageForTesting(WebCore::ClientOrigin&&);
+diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
+index e7d6524f037c..55dc521c61e1 100644
+--- a/Source/WebKit/UIProcess/WebPageProxy.cpp
++++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
+@@ -1723,27 +1723,22 @@ WebProcessProxy& WebPageProxy::ensureRunningProcess()
+     return m_process;
+ }
+ 
+-RefPtr<API::Navigation> WebPageProxy::loadRequest(ResourceRequest&& request, ShouldOpenExternalURLsPolicy shouldOpenExternalURLsPolicy, API::Object* userData)
++HashSet<WebPageProxyIdentifier>& pagesCallingCreateNewPage()
+ {
+-    if (m_isClosed)
+-        return nullptr;
+-
+-    WEBPAGEPROXY_RELEASE_LOG(Loading, "loadRequest:");
+-
+-    if (!hasRunningProcess())
+-        launchProcess(RegistrableDomain { request.url() }, ProcessLaunchReason::InitialProcess);
++    static NeverDestroyed<HashSet<WebPageProxyIdentifier>> pages;
++    return pages;
++}
+ 
+-    Ref navigation = m_navigationState->createLoadRequestNavigation(process().coreProcessIdentifier(), ResourceRequest(request), m_backForwardList->protectedCurrentItem());
++// Apple's own version of the next function.
++RefPtr<API::Navigation> originalLoadRequest(WebPageProxy&, ResourceRequest&&, ShouldOpenExternalURLsPolicy, API::Object*) asm("__TsumugiOriginal__ZN6WebKit12WebPageProxy11loadRequestEON7WebCore15ResourceRequestENS1_28ShouldOpenExternalURLsPolicyEPN3API6ObjectE");
+ 
+-    if (shouldForceForegroundPriorityForClientNavigation())
+-        navigation->setClientNavigationActivity(process().throttler().foregroundActivity("Client navigation"_s));
+-
+-#if PLATFORM(COCOA)
+-    setLastNavigationWasAppInitiated(request);
+-#endif
++RefPtr<API::Navigation> WebPageProxy::loadRequest(ResourceRequest&& request, ShouldOpenExternalURLsPolicy shouldOpenExternalURLsPolicy, API::Object* userData)
++{
++    // An app that answers window.open() by loading the address here would run the script in the opener.
++    if (request.url().protocolIsJavaScript() && pagesCallingCreateNewPage().contains(identifier()))
++        return nullptr;
+ 
+-    loadRequestWithNavigationShared(protectedProcess(), internals().webPageID, navigation, WTFMove(request), shouldOpenExternalURLsPolicy, userData, ShouldTreatAsContinuingLoad::No, isNavigatingToAppBoundDomain(), std::nullopt, std::nullopt);
+-    return navigation;
++    return originalLoadRequest(*this, WTFMove(request), shouldOpenExternalURLsPolicy, userData);
+ }
+ 
+ RefPtr<API::Navigation> WebPageProxy::loadRequest(ResourceRequest&& request)
+@@ -4339,50 +4334,20 @@ void WebPageProxy::receivedNavigationPolicyDecision(WebProcessProxy& processNavi
+     process().processPool().processForNavigation(*this, frame, *navigation, processNavigatingFrom, sourceURL, processSwapRequestedByClient, lockdownMode, frameInfo, WTFMove(websiteDataStore), WTFMove(continueWithProcessForNavigation));
+ }
+ 
++// Apple's own version of the next function.
++// PolicyDecisionSender and WillContinueLoadInNewProcess are private to the class, and the last argument is passed by address, so Apple's version can get the one we were given.
++void originalReceivedPolicyDecision(WebPageProxy&, PolicyAction, API::Navigation*, RefPtr<API::WebsitePolicies>&&, std::variant<Ref<API::NavigationResponse>, Ref<API::NavigationAction>>&&, void*, bool, std::optional<SandboxExtension::Handle>*) asm("__TsumugiOriginal__ZN6WebKit12WebPageProxy22receivedPolicyDecisionEN7WebCore12PolicyActionEPN3API10NavigationEON3WTF6RefPtrINS3_15WebsitePoliciesENS6_12RawPtrTraitsIS8_EENS6_21DefaultRefDerefTraitsIS8_EEEEONSt3__17variantIJNS6_3RefINS3_18NavigationResponseENS9_ISI_EEEENSH_INS3_16NavigationActionENS9_ISL_EEEEEEEONSH_INS0_20PolicyDecisionSenderENS9_ISQ_EEEENS0_28WillContinueLoadInNewProcessENSF_8optionalINS_22SandboxExtensionHandleEEE");
++
+ void WebPageProxy::receivedPolicyDecision(PolicyAction action, API::Navigation* navigation, RefPtr<API::WebsitePolicies>&& websitePolicies, std::variant<Ref<API::NavigationResponse>, Ref<API::NavigationAction>>&& navigationActionOrResponse, Ref<PolicyDecisionSender>&& sender, WillContinueLoadInNewProcess willContinueLoadInNewProcess, std::optional<SandboxExtension::Handle> sandboxExtensionHandle)
+ {
+-    if (!hasRunningProcess()) {
+-        sender->send(PolicyDecision { isNavigatingToAppBoundDomain() });
+-        return;
+-    }
+-
+-    auto transaction = internals().pageLoadState.transaction();
+-
+-    if (action == PolicyAction::Ignore && willContinueLoadInNewProcess == WillContinueLoadInNewProcess::No && navigation && navigation->navigationID() == internals().pageLoadState.pendingAPIRequest().navigationID)
+-        internals().pageLoadState.clearPendingAPIRequest(transaction);
+-
+-    std::optional<DownloadID> downloadID;
+     if (action == PolicyAction::Download) {
+-        // Create a download proxy.
+-        auto download = m_process->processPool().createDownloadProxy(m_websiteDataStore, internals().decidePolicyForResponseRequest, this, navigation ? navigation->originatingFrameInfo() : FrameInfoData { });
+-        download->setDidStartCallback([this, weakThis = WeakPtr { *this }, navigationActionOrResponse = WTFMove(navigationActionOrResponse)] (auto* downloadProxy) {
+-            RefPtr protectedThis = weakThis.get();
+-            if (!protectedThis || !downloadProxy)
+-                return;
+-            WTF::switchOn(navigationActionOrResponse,
+-                [&] (const Ref<API::NavigationResponse>& response) {
+-                    if (!response->downloadAttribute().isNull())
+-                        downloadProxy->setSuggestedFilename(response->downloadAttribute());
+-                    m_navigationClient->navigationResponseDidBecomeDownload(*this, response.get(), *downloadProxy);
+-                }, [&] (const Ref<API::NavigationAction>& action) {
+-                    m_navigationClient->navigationActionDidBecomeDownload(*this, action.get(), *downloadProxy);
+-                }
+-            );
+-        });
+-        if (navigation) {
+-            download->setWasUserInitiated(navigation->wasUserInitiated());
+-            download->setRedirectChain(navigation->takeRedirectChain());
+-        }
+-
+-        downloadID = download->downloadID();
+-        internals().decidePolicyForResponseRequest = { };
++        auto* response = std::get_if<Ref<API::NavigationResponse>>(&navigationActionOrResponse);
++        bool isFromAPI = navigation && navigation->navigationID() == internals().pageLoadState.pendingAPIRequest().navigationID;
++        if (response && (*response)->request().url().protocolIsData() && !isFromAPI)
++            action = PolicyAction::Ignore;
+     }
+-    
+-    std::optional<WebsitePoliciesData> websitePoliciesData;
+-    if (websitePolicies)
+-        websitePoliciesData = websitePolicies->data();
+ 
+-    sender->send(PolicyDecision { isNavigatingToAppBoundDomain(), action, navigation ? navigation->navigationID() : 0, downloadID, WTFMove(websitePoliciesData), WTFMove(sandboxExtensionHandle) });
++    originalReceivedPolicyDecision(*this, action, navigation, WTFMove(websitePolicies), WTFMove(navigationActionOrResponse), &sender, willContinueLoadInNewProcess == WillContinueLoadInNewProcess::Yes, &sandboxExtensionHandle);
+ }
+ 
+ void WebPageProxy::commitProvisionalPage(FrameIdentifier frameID, FrameInfoData&& frameInfo, ResourceRequest&& request, uint64_t navigationID, const String& mimeType, bool frameHasCustomContentProvider, WebCore::FrameLoadType frameLoadType, const WebCore::CertificateInfo& certificateInfo, bool usedLegacyTLS, bool privateRelayed, bool containsPluginDocument, WebCore::HasInsecureContent hasInsecureContent, WebCore::MouseEventPolicy mouseEventPolicy, const UserData& userData)
+diff --git a/Source/WebKit/UIProcess/WebProcessPool.cpp b/Source/WebKit/UIProcess/WebProcessPool.cpp
+index 49232e0c176d..8e0d923a5c38 100644
+--- a/Source/WebKit/UIProcess/WebProcessPool.cpp
++++ b/Source/WebKit/UIProcess/WebProcessPool.cpp
+@@ -106,6 +106,7 @@
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/ProcessPrivilege.h>
+ #include <wtf/RunLoop.h>
++#include <wtf/WeakHashMap.h>
+ #include <wtf/Scope.h>
+ #include <wtf/URLParser.h>
+ #include <wtf/WallTime.h>
+@@ -1897,52 +1898,52 @@ void WebProcessPool::removeProcessFromOriginCacheSet(WebProcessProxy& process)
+     });
+ }
+ 
+-void WebProcessPool::processForNavigation(WebPageProxy& page, WebFrameProxy& frame, const API::Navigation& navigation, Ref<WebProcessProxy>&& sourceProcess, const URL& sourceURL, ProcessSwapRequestedByClient processSwapRequestedByClient, WebProcessProxy::LockdownMode lockdownMode, const FrameInfoData& frameInfo, Ref<WebsiteDataStore>&& dataStore, CompletionHandler<void(Ref<WebProcessProxy>&&, SuspendedPageProxy*, ASCIILiteral)>&& completionHandler)
++static bool isWebArchive(const API::Navigation& navigation)
+ {
+-    auto registrableDomain = RegistrableDomain { navigation.currentRequest().url() };
+-    if (page.preferences().siteIsolationEnabled() && !registrableDomain.isEmpty()) {
+-        RegistrableDomain mainFrameDomain(URL(page.pageLoadState().activeURL()));
+-        if (!frame.isMainFrame() && registrableDomain == mainFrameDomain) {
+-            Ref mainFrameProcess = page.mainFrame()->protectedProcess();
+-            if (!mainFrameProcess->isInProcessCache())
+-                return completionHandler(mainFrameProcess.copyRef(), nullptr, "Found process for the same registration domain as mainFrame domain"_s);
+-        }
+-        RefPtr process = page.processForRegistrableDomain(registrableDomain);
+-        if (process && !process->isInProcessCache())
+-            return completionHandler(process.releaseNonNull(), nullptr, "Found process for the same registration domain"_s);
++    if (auto& data = navigation.substituteData()) {
++        auto& type = data->MIMEType;
++        return equalLettersIgnoringASCIICase(type, "application/x-webarchive"_s) || equalLettersIgnoringASCIICase(type, "application/x-mimearchive"_s) || equalLettersIgnoringASCIICase(type, "multipart/related"_s);
+     }
+ 
+-    auto [process, suspendedPage, reason] = processForNavigationInternal(page, navigation, sourceProcess.copyRef(), sourceURL, processSwapRequestedByClient, lockdownMode, frameInfo, dataStore.copyRef());
++    auto& url = navigation.currentRequest().url();
++    return url.protocolIsFile() && url.path().endsWithIgnoringASCIICase(".webarchive"_s);
++}
+ 
+-    // We are process-swapping so automatic process prewarming would be beneficial if the client has not explicitly enabled / disabled it.
+-    bool doingAnAutomaticProcessSwap = processSwapRequestedByClient == ProcessSwapRequestedByClient::No && process.ptr() != sourceProcess.ptr();
+-    Ref configuration = this->configuration();
+-    if (doingAnAutomaticProcessSwap && !configuration->wasAutomaticProcessWarmingSetByClient() && !configuration->clientWouldBenefitFromAutomaticProcessPrewarming()) {
+-        WEBPROCESSPOOL_RELEASE_LOG(PerformanceLogging, "processForNavigation: Automatically turning on process prewarming because the client would benefit from it");
+-        configuration->setClientWouldBenefitFromAutomaticProcessPrewarming(true);
+-    }
++// The store a page had before it opened a web archive.
++static WeakHashMap<WebPageProxy, Ref<WebsiteDataStore>>& storesBeforeWebArchive()
++{
++    static NeverDestroyed<WeakHashMap<WebPageProxy, Ref<WebsiteDataStore>>> stores;
++    return stores;
++}
+ 
+-    if (configuration->alwaysKeepAndReuseSwappedProcesses() && process.ptr() != sourceProcess.ptr()) {
+-        static std::once_flag onceFlag;
+-        std::call_once(onceFlag, [] {
+-            WTFLogAlways("WARNING: The option to always keep swapped web processes alive is active. This is meant for debugging and testing only.");
+-        });
++// In TsumugiPermissions.cpp. It calls Apple's own version of the next function.
++void processForNavigationWithPermissions(WebProcessPool&, WebPageProxy&, WebFrameProxy&, const API::Navigation&, Ref<WebProcessProxy>&&, const URL&, ProcessSwapRequestedByClient, WebProcessProxy::LockdownMode, const FrameInfoData&, Ref<WebsiteDataStore>&&, CompletionHandler<void(Ref<WebProcessProxy>&&, SuspendedPageProxy*, ASCIILiteral)>&&) asm("__TsumugiProcessForNavigation");
+ 
+-        addProcessToOriginCacheSet(sourceProcess, sourceURL);
++void WebProcessPool::processForNavigation(WebPageProxy& page, WebFrameProxy& frame, const API::Navigation& navigation, Ref<WebProcessProxy>&& sourceProcess, const URL& sourceURL, ProcessSwapRequestedByClient processSwapRequestedByClient, WebProcessProxy::LockdownMode lockdownMode, const FrameInfoData& frameInfo, Ref<WebsiteDataStore>&& dataStore, CompletionHandler<void(Ref<WebProcessProxy>&&, SuspendedPageProxy*, ASCIILiteral)>&& completionHandler)
++{
++    bool isAppChoice = dataStore.ptr() != &page.websiteDataStore();
++    if (frame.isMainFrame() && !isAppChoice) {
++        auto stores = storesBeforeWebArchive().find(page);
++        RefPtr<WebsiteDataStore> before = stores != storesBeforeWebArchive().end() ? stores->value.ptr() : nullptr;
++        if (before == &page.websiteDataStore()) {
++            storesBeforeWebArchive().remove(page);
++            before = nullptr;
++        }
+ 
+-        LOG(ProcessSwapping, "(ProcessSwapping) Navigating from %s to %s, keeping around old process. Now holding on to old processes for %u origins.", sourceURL.string().utf8().data(), navigation.currentRequest().url().string().utf8().data(), m_swappedProcessesPerRegistrableDomain.size());
++        if (isWebArchive(navigation)) {
++            if (!before || !navigation.reloadItem()) {
++                if (!before)
++                    storesBeforeWebArchive().set(page, dataStore.copyRef());
++                dataStore = WebsiteDataStore::createNonPersistent();
++                processSwapRequestedByClient = ProcessSwapRequestedByClient::Yes;
++            }
++        } else if (before) {
++            dataStore = before.releaseNonNull();
++            processSwapRequestedByClient = ProcessSwapRequestedByClient::Yes;
++        }
+     }
+ 
+-    process->addAllowedFirstPartyForCookies(registrableDomain);
+-
+-    // Cookie access will be given in WebFrameProxy::prepareForProvisionalNavigationInProcess and
+-    // we need there to be no time between process selection and RemotePageProxy creation so that
+-    // remotePageProxyForRegistrableDomain will always give the same process for the same domain.
+-    if (!frame.isMainFrame() && page.preferences().siteIsolationEnabled())
+-        return completionHandler(WTFMove(process), suspendedPage, reason);
+-
+-    ASSERT(process->state() != AuxiliaryProcessProxy::State::Terminated);
+-    prepareProcessForNavigation(WTFMove(process), page, suspendedPage, reason, registrableDomain, navigation, lockdownMode, WTFMove(dataStore), WTFMove(completionHandler));
++    processForNavigationWithPermissions(*this, page, frame, navigation, WTFMove(sourceProcess), sourceURL, processSwapRequestedByClient, lockdownMode, frameInfo, WTFMove(dataStore), WTFMove(completionHandler));
+ }
+ 
+ void WebProcessPool::prepareProcessForNavigation(Ref<WebProcessProxy>&& process, WebPageProxy& page, SuspendedPageProxy* suspendedPage, ASCIILiteral reason, const RegistrableDomain& registrableDomain, const API::Navigation& navigation, WebProcessProxy::LockdownMode lockdownMode, Ref<WebsiteDataStore>&& dataStore, CompletionHandler<void(Ref<WebProcessProxy>&&, SuspendedPageProxy*, ASCIILiteral)>&& completionHandler, unsigned previousAttemptsCount)
+diff --git a/Source/WebKit/UIProcess/ios/PageClientImplIOS.h b/Source/WebKit/UIProcess/ios/PageClientImplIOS.h
+index e9cfcfc07945..2939aa8acd7f 100644
+--- a/Source/WebKit/UIProcess/ios/PageClientImplIOS.h
++++ b/Source/WebKit/UIProcess/ios/PageClientImplIOS.h
+@@ -333,6 +333,7 @@ private:
+     void didExitFullscreen() final;
+ #endif
+ 
++    friend void dismissOpenPickers(PageClient&);
+     RetainPtr<WKContentView> contentView() const { return m_contentView.get(); }
+ 
+     WeakObjCPtr<WKContentView> m_contentView;
+diff --git a/Source/WebKit/UIProcess/ios/PageClientImplIOS.mm b/Source/WebKit/UIProcess/ios/PageClientImplIOS.mm
+index 9fe673f0271f..121a1ff1c916 100644
+--- a/Source/WebKit/UIProcess/ios/PageClientImplIOS.mm
++++ b/Source/WebKit/UIProcess/ios/PageClientImplIOS.mm
+@@ -37,6 +37,7 @@
+ #import "InteractionInformationAtPosition.h"
+ #import "NativeWebKeyboardEvent.h"
+ #import "NavigationState.h"
++#import "PickerDismissalReason.h"
+ #import "PlatformXRSystem.h"
+ #import "RemoteLayerTreeNode.h"
+ #import "RunningBoardServicesSPI.h"
+@@ -555,6 +556,11 @@ void PageClientImpl::enterAcceleratedCompositingMode(const LayerTreeContext& lay
+ {
+ }
+ 
++void dismissOpenPickers(PageClient& pageClient)
++{
++    [static_cast<PageClientImpl&>(pageClient).contentView() dismissPickersIfNeededWithReason:WebKit::PickerDismissalReason::ViewRemoved];
++}
++
+ void PageClientImpl::makeViewBlank(bool makeBlank)
+ {
+     [contentView() layer].opacity = makeBlank ? 0 : 1;
+diff --git a/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp b/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp
+index 8525d9e78cf2..47bab15e5fbc 100644
+--- a/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp
++++ b/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp
+@@ -97,6 +97,17 @@
+ namespace WebKit {
+ using namespace WebCore;
+ 
++static bool canReadFile(const URL& url)
++{
++    auto path = url.fileSystemPath();
++#if HAVE(AUDIT_TOKEN)
++    auto networkProcess = WebProcess::singleton().ensureNetworkProcessConnection().networkProcessAuditToken();
++    if (networkProcess && SandboxExtension::createHandleForReadByAuditToken(path, *networkProcess))
++        return true;
++#endif
++    return !access(FileSystem::fileSystemRepresentation(path).data(), R_OK);
++}
++
+ WebLoaderStrategy::WebLoaderStrategy()
+     : m_internallyFailedLoadTimer(RunLoop::main(), this, &WebLoaderStrategy::internallyFailedLoadTimerFired)
+ {
+@@ -363,184 +374,19 @@ static void addParametersShared(const LocalFrame* frame, NetworkResourceLoadPara
+         parameters.linkPreconnectEarlyHintsEnabled = mainFrame->settings().linkPreconnectEarlyHintsEnabled();
+ }
+ 
++// Apple's own version of the next function.
++void originalScheduleLoadFromNetworkProcess(WebLoaderStrategy&, ResourceLoader&, const ResourceRequest&, const WebResourceLoader::TrackingParameters&, bool, Seconds) asm("__TsumugiOriginal__ZN6WebKit17WebLoaderStrategy30scheduleLoadFromNetworkProcessERN7WebCore14ResourceLoaderERKNS1_15ResourceRequestERKNS_17WebResourceLoader18TrackingParametersEbN3WTF7SecondsE");
++
+ void WebLoaderStrategy::scheduleLoadFromNetworkProcess(ResourceLoader& resourceLoader, const ResourceRequest& request, const WebResourceLoader::TrackingParameters& trackingParameters, bool shouldClearReferrerOnHTTPSToHTTPRedirect, Seconds maximumBufferingTime)
+ {
+-    auto identifier = resourceLoader.identifier();
+-    ASSERT(identifier);
+-
+-    auto* frame = resourceLoader.frame();
+-
+-    if (auto* page = frame ? frame->page() : nullptr) {
+-        auto mainFrameMainResource = frame->isMainFrame()
+-            && resourceLoader.frameLoader()
+-            && resourceLoader.frameLoader()->notifier().isInitialRequestIdentifier(identifier)
+-            ? MainFrameMainResource::Yes : MainFrameMainResource::No;
+-        if (!page->allowsLoadFromURL(request.url(), mainFrameMainResource)) {
+-            RunLoop::main().dispatch([resourceLoader = Ref { resourceLoader }, error = blockedError(request)] {
+-                resourceLoader->didFail(error);
+-            });
+-            return;
+-        }
+-    }
+-
+-    ContentSniffingPolicy contentSniffingPolicy = resourceLoader.shouldSniffContent() ? ContentSniffingPolicy::SniffContent : ContentSniffingPolicy::DoNotSniffContent;
+-    auto contentEncodingSniffingPolicy = resourceLoader.contentEncodingSniffingPolicy();
+-    StoredCredentialsPolicy storedCredentialsPolicy = resourceLoader.shouldUseCredentialStorage() ? StoredCredentialsPolicy::Use : StoredCredentialsPolicy::DoNotUse;
+-
+-    LOG(NetworkScheduling, "(WebProcess) WebLoaderStrategy::scheduleLoad, url '%s' will be scheduled with the NetworkProcess with priority %d, storedCredentialsPolicy %i", resourceLoader.url().string().latin1().data(), static_cast<int>(resourceLoader.request().priority()), (int)storedCredentialsPolicy);
+-
+-    NetworkResourceLoadParameters loadParameters;
+-    loadParameters.identifier = identifier;
+-    loadParameters.webPageProxyID = trackingParameters.webPageProxyID;
+-    loadParameters.webPageID = trackingParameters.pageID;
+-    loadParameters.webFrameID = trackingParameters.frameID;
+-    loadParameters.parentPID = presentingApplicationPID();
+-#if HAVE(AUDIT_TOKEN)
+-    loadParameters.networkProcessAuditToken = WebProcess::singleton().ensureNetworkProcessConnection().networkProcessAuditToken();
+-#endif
+-    loadParameters.request = request;
+-    loadParameters.contentSniffingPolicy = contentSniffingPolicy;
+-    loadParameters.contentEncodingSniffingPolicy = contentEncodingSniffingPolicy;
+-    loadParameters.storedCredentialsPolicy = storedCredentialsPolicy;
+-    // If there is no WebFrame then this resource cannot be authenticated with the client.
+-    loadParameters.clientCredentialPolicy = (loadParameters.webFrameID && loadParameters.webPageID && resourceLoader.isAllowedToAskUserForCredentials()) ? ClientCredentialPolicy::MayAskClientForCredentials : ClientCredentialPolicy::CannotAskClientForCredentials;
+-    loadParameters.shouldClearReferrerOnHTTPSToHTTPRedirect = shouldClearReferrerOnHTTPSToHTTPRedirect;
+-    loadParameters.needsCertificateInfo = resourceLoader.shouldIncludeCertificateInfo();
+-    loadParameters.maximumBufferingTime = maximumBufferingTime;
+-    loadParameters.options = resourceLoader.options();
+-    loadParameters.preflightPolicy = resourceLoader.options().preflightPolicy;
+-    bool isMainFrameNavigation = resourceLoader.frame() && resourceLoader.frame()->isMainFrame() && resourceLoader.options().mode == FetchOptions::Mode::Navigate;
+-    addParametersShared(frame, loadParameters, isMainFrameNavigation);
+-
+-    loadParameters.serviceWorkersMode = resourceLoader.options().loadedFromOpaqueSource == LoadedFromOpaqueSource::No ? resourceLoader.options().serviceWorkersMode : ServiceWorkersMode::None;
+-    loadParameters.serviceWorkerRegistrationIdentifier = resourceLoader.options().serviceWorkerRegistrationIdentifier;
+-    loadParameters.httpHeadersToKeep = resourceLoader.options().httpHeadersToKeep;
+-    if (resourceLoader.options().navigationPreloadIdentifier)
+-        loadParameters.navigationPreloadIdentifier = resourceLoader.options().navigationPreloadIdentifier;
+-
+-    auto* document = frame ? frame->document() : nullptr;
+-    if (resourceLoader.options().cspResponseHeaders)
+-        loadParameters.cspResponseHeaders = resourceLoader.options().cspResponseHeaders;
+-    else if (document && !document->shouldBypassMainWorldContentSecurityPolicy() && resourceLoader.options().contentSecurityPolicyImposition == ContentSecurityPolicyImposition::DoPolicyCheck) {
+-        if (auto* contentSecurityPolicy = document->contentSecurityPolicy())
+-            loadParameters.cspResponseHeaders = contentSecurityPolicy->responseHeaders();
+-    }
+-
+-    if (resourceLoader.options().crossOriginEmbedderPolicy)
+-        loadParameters.crossOriginEmbedderPolicy = *resourceLoader.options().crossOriginEmbedderPolicy;
+-    
+-#if ENABLE(APP_BOUND_DOMAINS) || ENABLE(CONTENT_EXTENSIONS)
+-    auto* webFrameLoaderClient = frame ? toWebLocalFrameLoaderClient(frame->loader().client()) : nullptr;
+-    auto* webFrame = webFrameLoaderClient ? &webFrameLoaderClient->webFrame() : nullptr;
+-#endif
+-
+-#if ENABLE(APP_BOUND_DOMAINS)
+-    if (webFrame)
+-        loadParameters.isNavigatingToAppBoundDomain = webFrame->isTopFrameNavigatingToAppBoundDomain();
+-#endif
+-
+-    if (document) {
+-        loadParameters.frameURL = document->url();
+-#if ENABLE(CONTENT_EXTENSIONS)
+-        loadParameters.mainDocumentURL = document->topDocument().url();
+-        // FIXME: Instead of passing userContentControllerIdentifier, the NetworkProcess should be able to get it using webPageId.
+-        if (auto* webPage = webFrame ? webFrame->page() : nullptr)
+-            loadParameters.userContentControllerIdentifier = webPage->userContentControllerIdentifier();
+-#endif
+-    }
+-
+-    // FIXME: All loaders should provide their origin if navigation mode is cors/no-cors/same-origin.
+-    // As a temporary approach, we use the document origin if available or the HTTP Origin header otherwise.
+-    if (is<SubresourceLoader>(resourceLoader)) {
+-        auto& loader = downcast<SubresourceLoader>(resourceLoader);
+-        loadParameters.sourceOrigin = loader.origin();
+-
+-        if (auto* headers = loader.originalHeaders())
+-            loadParameters.originalRequestHeaders = *headers;
+-    }
+-
+-    if (!loadParameters.sourceOrigin && document)
+-        loadParameters.sourceOrigin = &document->securityOrigin();
+-    if (!loadParameters.sourceOrigin) {
+-        auto origin = request.httpOrigin();
+-        if (!origin.isNull())
+-            loadParameters.sourceOrigin = SecurityOrigin::createFromString(origin);
+-    }
+-    if (isMainFrameNavigation) {
+-        if (request.url().protocolIsBlob() && resourceLoader.documentLoader() && !resourceLoader.documentLoader()->triggeringAction().isEmpty() && resourceLoader.documentLoader()->triggeringAction().requester())
+-            loadParameters.topOrigin = resourceLoader.documentLoader()->triggeringAction().requester()->topOrigin.ptr();
+-        else
+-            loadParameters.topOrigin = SecurityOrigin::create(request.url());
+-    } else if (document)
+-        loadParameters.topOrigin = &document->topOrigin();
+-
+-    if (document)
+-        loadParameters.documentURL = document->url();
+-
+-    if (loadParameters.options.mode != FetchOptions::Mode::Navigate) {
+-        ASSERT(loadParameters.sourceOrigin);
+-        if (!loadParameters.sourceOrigin) {
+-            WEBLOADERSTRATEGY_RELEASE_LOG_ERROR("scheduleLoad: no sourceOrigin (priority=%d)", static_cast<int>(resourceLoader.request().priority()));
+-            scheduleInternallyFailedLoad(resourceLoader);
+-            return;
+-        }
+-    }
+-
+-    loadParameters.shouldRestrictHTTPResponseAccess = shouldPerformSecurityChecks();
+-
+-    loadParameters.isMainFrameNavigation = isMainFrameNavigation;
+-    if (loadParameters.isMainFrameNavigation && document)
+-        loadParameters.sourceCrossOriginOpenerPolicy = document->crossOriginOpenerPolicy();
+-
+-    loadParameters.isMainResourceNavigationForAnyFrame = resourceLoader.frame() && resourceLoader.options().mode == FetchOptions::Mode::Navigate;
+-    if (loadParameters.isMainResourceNavigationForAnyFrame) {
+-        if (auto documentLoader = resourceLoader.documentLoader()) {
+-            loadParameters.navigationID = static_cast<WebDocumentLoader&>(*documentLoader).navigationID();
+-            loadParameters.navigationRequester = documentLoader->triggeringAction().requester();
+-        }
+-    }
+-    loadParameters.isCrossOriginOpenerPolicyEnabled = document && document->settings().crossOriginOpenerPolicyEnabled();
+-    loadParameters.isDisplayingInitialEmptyDocument = frame && frame->loader().stateMachine().isDisplayingInitialEmptyDocument();
+-    if (frame)
+-        loadParameters.effectiveSandboxFlags = frame->loader().effectiveSandboxFlags();
+-    if (auto* openerFrame = frame ? dynamicDowncast<LocalFrame>(frame->loader().opener()) : nullptr) {
+-        if (auto openerDocument = openerFrame->document())
+-            loadParameters.openerURL = openerDocument->url();
+-    }
+-
+-    loadParameters.shouldEnableCrossOriginResourcePolicy = !loadParameters.isMainFrameNavigation;
+-
+-    if (resourceLoader.options().mode == FetchOptions::Mode::Navigate) {
+-        Vector<RefPtr<SecurityOrigin>> frameAncestorOrigins;
+-        for (auto* frame = resourceLoader.frame()->tree().parent(); frame; frame = frame->tree().parent()) {
+-            if (auto* localFrame = dynamicDowncast<LocalFrame>(frame))
+-                frameAncestorOrigins.append(&localFrame->document()->securityOrigin());
+-            else
+-                frameAncestorOrigins.append(nullptr);
+-        }
+-        loadParameters.frameAncestorOrigins = WTFMove(frameAncestorOrigins);
+-    }
+-
+-    ASSERT((loadParameters.webPageID && loadParameters.webFrameID) || loadParameters.clientCredentialPolicy == ClientCredentialPolicy::CannotAskClientForCredentials);
+-
+-    std::optional<NetworkResourceLoadIdentifier> existingNetworkResourceLoadIdentifierToResume;
+-    if (loadParameters.isMainFrameNavigation)
+-        existingNetworkResourceLoadIdentifierToResume = std::exchange(m_existingNetworkResourceLoadIdentifierToResume, std::nullopt);
+-    WEBLOADERSTRATEGY_RELEASE_LOG("scheduleLoad: Resource is being scheduled with the NetworkProcess (priority=%d, existingNetworkResourceLoadIdentifierToResume=%" PRIu64 ")", static_cast<int>(resourceLoader.request().priority()), valueOrDefault(existingNetworkResourceLoadIdentifierToResume).toUInt64());
+-
+-    if (frame && !frame->settings().siteIsolationEnabled() && !WebProcess::singleton().allowsFirstPartyForCookies(loadParameters.request.firstPartyForCookies()))
+-        RELEASE_LOG_FAULT(IPC, "scheduleLoad: Process will terminate due to failed allowsFirstPartyForCookies check");
+-
+-    if (WebProcess::singleton().ensureNetworkProcessConnection().connection().send(Messages::NetworkConnectionToWebProcess::ScheduleResourceLoad(loadParameters, existingNetworkResourceLoadIdentifierToResume), 0) != IPC::Error::NoError) {
+-        WEBLOADERSTRATEGY_RELEASE_LOG_ERROR("scheduleLoad: Unable to schedule resource with the NetworkProcess (priority=%d)", static_cast<int>(resourceLoader.request().priority()));
+-        // We probably failed to schedule this load with the NetworkProcess because it had crashed.
+-        // This load will never succeed so we will schedule it to fail asynchronously.
+-        scheduleInternallyFailedLoad(resourceLoader);
++    if (request.url().protocolIsFile() && !canReadFile(request.url())) {
++        RunLoop::main().dispatch([resourceLoader = Ref { resourceLoader }, error = blockedError(request)] {
++            resourceLoader->didFail(error);
++        });
+         return;
+     }
+ 
+-    auto loader = WebResourceLoader::create(resourceLoader, trackingParameters);
+-    m_webResourceLoaders.set(identifier, WTFMove(loader));
++    originalScheduleLoadFromNetworkProcess(*this, resourceLoader, request, trackingParameters, shouldClearReferrerOnHTTPSToHTTPRedirect, maximumBufferingTime);
+ }
+ 
+ void WebLoaderStrategy::scheduleInternallyFailedLoad(WebCore::ResourceLoader& resourceLoader)
+diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebBroadcastChannelRegistry.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebBroadcastChannelRegistry.cpp
+index 7954ddfd3405..db2331044599 100644
+--- a/Source/WebKit/WebProcess/WebCoreSupport/WebBroadcastChannelRegistry.cpp
++++ b/Source/WebKit/WebProcess/WebCoreSupport/WebBroadcastChannelRegistry.cpp
+@@ -91,9 +91,12 @@ void WebBroadcastChannelRegistry::unregisterChannel(const WebCore::PartitionedSe
+ void WebBroadcastChannelRegistry::postMessage(const WebCore::PartitionedSecurityOrigin& origin, const String& name, WebCore::BroadcastChannelIdentifier source, Ref<WebCore::SerializedScriptValue>&& message, CompletionHandler<void()>&& completionHandler)
+ {
+     auto callbackAggregator = CallbackAggregator::create(WTFMove(completionHandler));
+-    postMessageLocally(origin, name, source, message.copyRef(), callbackAggregator.copyRef());
++
++    // Recipients on other threads empty the message while deserializing it, so it has to be encoded first.
+     if (auto clientOrigin = toClientOrigin(origin))
+-        networkProcessConnection().sendWithAsyncReply(Messages::NetworkBroadcastChannelRegistry::PostMessage { *clientOrigin, name, WebCore::MessageWithMessagePorts { WTFMove(message), { } } }, [callbackAggregator] { }, 0);
++        networkProcessConnection().sendWithAsyncReply(Messages::NetworkBroadcastChannelRegistry::PostMessage { *clientOrigin, name, WebCore::MessageWithMessagePorts { message.copyRef(), { } } }, [callbackAggregator] { }, 0);
++
++    postMessageLocally(origin, name, source, WTFMove(message), callbackAggregator.copyRef());
+ }
+ 
+ void WebBroadcastChannelRegistry::postMessageLocally(const WebCore::PartitionedSecurityOrigin& origin, const String& name, std::optional<WebCore::BroadcastChannelIdentifier> sourceInProcess, Ref<WebCore::SerializedScriptValue>&& message, Ref<WTF::CallbackAggregator>&& callbackAggregator)

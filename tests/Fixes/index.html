@@ -1,0 +1,181 @@
+<!doctype html><meta name="viewport" content="width=device-width"><title>Fixes</title><body style="font:15px -apple-system;padding:20px"><h1 id="heading">Layers</h1><p id="line">line</p><canvas id="canvas" width="64" height="64"></canvas><pre id="out" style="white-space:pre-wrap"></pre><script type="module">
+// Each part runs code from scripts/fixes that calls one of Apple's own functions. A part that says "start" and nothing more ended the page.
+const say = text => { out.textContent += text + "\n"; return fetch("/report", { method: "POST", body: text }); };
+const pause = time => new Promise(done => setTimeout(done, time));
+
+function sheet(text) {
+	const style = document.createElement("style");
+	style.textContent = text;
+	document.head.append(style);
+	return style;
+}
+
+const colour = () => getComputedStyle(heading).color;
+
+async function layers() {
+	const wrong = [];
+	const cases = {
+		"one": ["@layer a { h1 { color: rgb(1, 0, 0) } }", "rgb(1, 0, 0)"],
+		"without a name": ["@layer { h1 { color: rgb(2, 0, 0) } }", "rgb(2, 0, 0)"],
+		"inside another": ["@layer a { @layer b { h1 { color: rgb(3, 0, 0) } } h1 { color: rgb(3, 1, 0) } }", "rgb(3, 1, 0)"],
+		"dotted name": ["@layer a.b.c { h1 { color: rgb(4, 0, 0) } }", "rgb(4, 0, 0)"],
+		"order given first": ["@layer z, y; @layer y { h1 { color: rgb(5, 0, 0) } } @layer z { h1 { color: rgb(5, 1, 0) } }", "rgb(5, 0, 0)"],
+		"rule outside wins": ["h1 { color: rgb(6, 0, 0) } @layer a { h1 { color: rgb(6, 1, 0) } }", "rgb(6, 0, 0)"],
+		"with media and supports": ["@media all { @supports (color: red) { @layer a { @media (min-width: 1px) { h1 { color: rgb(7, 0, 0) } } } } }", "rgb(7, 0, 0)"],
+		"with a container": ["body { container-type: inline-size } @layer a { @container (min-width: 1px) { h1 { color: rgb(8, 0, 0) } } }", "rgb(8, 0, 0)"],
+		"nested rules": ["@layer a { body { & h1 { color: rgb(9, 0, 0) } } }", "rgb(9, 0, 0)"],
+		"important turns the order": ["@layer a { h1 { color: rgb(10, 0, 0) !important } } h1 { color: rgb(10, 1, 0) !important }", "rgb(10, 0, 0)"],
+		"imported": [`@import url("data:text/css,h1 { color: rgb(11, 0, 0) }") layer(far.away);`, "rgb(11, 0, 0)"],
+		"two hundred": [Array.from({ length: 200 }, (_, i) => `@layer n${i}.m${i} { h1 { color: rgb(12, 0, ${i}) } }`).join(""), "rgb(12, 0, 199)"]
+	};
+
+	for (const [name, [text, wanted]] of Object.entries(cases)) {
+		const style = sheet(text);
+		if (text.startsWith("@import")) await pause(300);
+		if (colour() !== wanted) wrong.push(`${name} is ${colour()}, not ${wanted}`);
+		style.remove();
+	}
+
+	const made = new CSSStyleSheet();
+	made.replaceSync("@layer a { h1 { color: rgb(13, 0, 0) } }");
+	document.adoptedStyleSheets = [made];
+	made.insertRule("@layer a.b { h1 { color: rgb(13, 1, 0) } }", 1);
+	if (colour() !== "rgb(13, 0, 0)") wrong.push(`changed sheet is ${colour()}`);
+	document.adoptedStyleSheets = [];
+
+	return wrong;
+}
+
+function closedLines() {
+	const wrong = [], gl = canvas.getContext("webgl", { antialias: false, preserveDrawingBuffer: true }), program = gl.createProgram();
+	let lost = false;
+	canvas.addEventListener("webglcontextlost", () => lost = true);
+
+	for (const [type, text] of [[gl.VERTEX_SHADER, "attribute vec2 at; void main() { gl_Position = vec4(at, 0, 1); }"], [gl.FRAGMENT_SHADER, "void main() { gl_FragColor = vec4(0, 1, 0, 1); }"]]) {
+		const shader = gl.createShader(type);
+		gl.shaderSource(shader, text);
+		gl.compileShader(shader);
+		gl.attachShader(program, shader);
+	}
+	gl.linkProgram(program);
+	gl.useProgram(program);
+
+	gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+	gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5]), gl.STATIC_DRAW);
+	gl.enableVertexAttribArray(0);
+	gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+	// Which of the square's sides are drawn: bottom, right, top, left.
+	const sides = () => {
+		const pixels = new Uint8Array(64 * 64 * 4);
+		gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+		return [[32, 16], [48, 32], [32, 48], [16, 32]].map(([x, y]) => [-1, 0, 1].some(a => [-1, 0, 1].some(b => pixels[((y + b) * 64 + x + a) * 4 + 1] > 0)) ? 1 : 0).join("");
+	};
+	const check = (name, wanted, draw) => {
+		gl.clear(gl.COLOR_BUFFER_BIT);
+		draw();
+		const got = sides(), error = gl.getError();
+		if ((got !== wanted || error) && wrong.length < 5) wrong.push(`${name} drew ${got}, not ${wanted}, error ${error}`);
+	};
+
+	const kinds = [[Uint8Array, gl.UNSIGNED_BYTE], [Uint16Array, gl.UNSIGNED_SHORT]], many = gl.getExtension("ANGLE_instanced_arrays");
+	if (gl.getExtension("OES_element_index_uint")) kinds.push([Uint32Array, gl.UNSIGNED_INT]);
+
+	for (let round = 0; round < 60; round++) {
+		for (const [kind, type] of kinds) {
+			const start = 2 * kind.BYTES_PER_ELEMENT;
+			gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+			gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new kind([0, 0, 0, 1, 2, 3]), gl.STATIC_DRAW);
+
+			check(kind.name, "1111", () => gl.drawElements(gl.LINE_LOOP, 4, type, start));
+			check(kind.name + " open", "1110", () => gl.drawElements(gl.LINE_STRIP, 4, type, start));
+			check(kind.name + " with two points", "1000", () => gl.drawElements(gl.LINE_LOOP, 2, type, start));
+			if (many) check(kind.name + " repeated", "1111", () => many.drawElementsInstancedANGLE(gl.LINE_LOOP, 4, type, start, 3));
+		}
+	}
+	check("without a list", "1111", () => gl.drawArrays(gl.LINE_LOOP, 0, 4));
+
+	if (lost) wrong.push("WebGL stopped");
+	return wrong;
+}
+
+function drawing() {
+	const wrong = [];
+
+	for (const settings of [undefined, {}, { alpha: false }, { colorSpace: "display-p3" }, { willReadFrequently: true }, { desynchronized: true }]) {
+		const surface = document.createElement("canvas"), context = surface.getContext("2d", settings);
+		context.fillStyle = "rgb(0, 255, 0)";
+		context.fillRect(0, 0, 4, 4);
+		if (context.getImageData(1, 1, 1, 1).data[1] < 200) wrong.push(`${JSON.stringify(settings)} drew nothing`);
+		if (surface.getContext("2d") !== context) wrong.push("a second request made another context");
+		if (surface.getContext("webgl")) wrong.push("a 2D canvas also gave WebGL");
+	}
+
+	return wrong;
+}
+
+async function policies() {
+	const frames = ["script-src 'none'; img-src nothing-known http://[", "default-src 'self' 'nonce-' 'sha256-bad' *://*:x; made-up 'none'", "script-src 'unsafe-inline' script-src", "frame-ancestors 'none'; report-uri; sandbox"].map(policy => {
+		const frame = document.createElement("iframe");
+		frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="${policy}"><img src="/none.png"><script>document.title = 1<\/script>`;
+		document.body.append(frame);
+		return frame;
+	});
+
+	await pause(1000);
+	const wrong = frames.filter(frame => !frame.contentDocument).map((_, i) => `frame ${i} is empty`);
+	for (const frame of frames) frame.remove();
+	return wrong;
+}
+
+// An encoded slash in a policy's path is part of a name, so it must not match a folder.
+async function policyPaths() {
+	const wrong = [];
+	const cases = [
+		["/pictures/", "/pictures/x.png", "allowed"],
+		["/pictur%65s/", "/pictures/x.png", "allowed"],
+		["/other/", "/pictures/x.png", "blocked"],
+		["/pictures%2Fdeep/", "/pictures/deep/x.png", "blocked"],
+		["/pictures%2f", "/pictures/x.png", "blocked"]
+	];
+
+	// The emoji makes WebKit read the same policy as 16-bit text, which is separate code.
+	for (const [size, rest] of [["8-bit", ""], ["16-bit", "; x-\u{1F600} a"]]) {
+		for (const [path, address, wanted] of cases) {
+			const frame = document.createElement("iframe");
+			const answer = new Promise(done => {
+				onmessage = message => done(message.data);
+				setTimeout(done, 5000, "silent");
+			});
+			frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="img-src ${location.origin}${path}${rest}"><script>
+				document.addEventListener("securitypolicyviolation", () => parent.postMessage("blocked", "*"));
+				const picture = new Image;
+				picture.onload = picture.onerror = () => setTimeout(() => parent.postMessage("allowed", "*"), 100);
+				picture.src = "${location.origin}${address}";
+			<\/script>`;
+			document.body.append(frame);
+
+			const got = await answer;
+			if (got !== wanted) wrong.push(`${size} ${path} ${got} ${address}`);
+			frame.remove();
+		}
+	}
+
+	return wrong;
+}
+
+// "?policy" runs only the parts whose name starts that way.
+const wanted = decodeURIComponent(location.search.slice(1));
+
+let bad = 0;
+for (const [name, part] of Object.entries({ layers, "closed lines": closedLines, "2D drawing": drawing, policies, "policy paths": policyPaths })) {
+	if (!name.startsWith(wanted)) continue;
+
+	await say(name + ": start");
+	const wrong = await part();
+	bad += wrong.length;
+	await say(name + ": " + (wrong.length ? "FAILED, " + wrong.join("; ") : "ok"));
+}
+await say(bad ? bad + " FAILED" : "all ok");
+await say("done");
+</script>

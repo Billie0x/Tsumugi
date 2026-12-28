@@ -1,0 +1,84 @@
+<!doctype html><meta name="viewport" content="width=device-width"><title>Calls</title><body style="font:15px -apple-system;padding:20px"><h1>Calls</h1><canvas id="canvas" width="320" height="240"></canvas><pre id="out" style="white-space:pre-wrap"></pre><script type="module">
+// What the switches for voice and video calls leave over: what arrives in calls between two ends of this page.
+// "?codec=VP8" sends pictures that way, for the simulator, which can't do H.264. "?capture" also asks for the microphone and the camera.
+const options = new URLSearchParams(location.search), pause = time => new Promise(done => setTimeout(done, time));
+window.testRunner?.dumpAsText();
+window.testRunner?.waitUntilDone();
+const say = text => { out.textContent += text + "\n"; return window.testRunner ? 0 : fetch("/report", { method: "POST", body: text }); };
+
+function pictures() {
+	const context = canvas.getContext("2d");
+	let count = 0;
+	setInterval(() => {
+		context.fillStyle = `hsl(${count++ * 7 % 360} 80% 50%)`;
+		context.fillRect(0, 0, 320, 240);
+	}, 66);
+	return canvas.captureStream(15).getVideoTracks()[0];
+}
+
+const sounds = new AudioContext();
+function sound() {
+	const tone = sounds.createOscillator(), end = sounds.createMediaStreamDestination();
+	tone.connect(end);
+	tone.start();
+	return end.stream.getAudioTracks()[0];
+}
+
+async function received(end) {
+	const found = { audio: 0, video: 0, frames: 0 };
+	for (const entry of (await end.getStats()).values())
+		if (entry.type === "inbound-rtp") {
+			found[entry.kind] += entry.packetsReceived;
+			found.frames += entry.framesDecoded ?? 0;
+		}
+	return found;
+}
+
+async function call(tracks) {
+	const one = new RTCPeerConnection(), two = new RTCPeerConnection();
+	one.onicecandidate = event => event.candidate && two.addIceCandidate(event.candidate);
+	two.onicecandidate = event => event.candidate && one.addIceCandidate(event.candidate);
+
+	// Both ends send, so both directions are tried.
+	for (const end of [one, two]) for (const track of tracks) end.addTrack(track, new MediaStream([track]));
+	for (const end of [one, two]) for (const transceiver of options.has("codec") ? end.getTransceivers() : []) {
+		const wanted = RTCRtpReceiver.getCapabilities("video").codecs.filter(codec => codec.mimeType === "video/" + options.get("codec"));
+		if (transceiver.receiver.track.kind === "video" && wanted.length) transceiver.setCodecPreferences(wanted);
+	}
+	const channel = one.createDataChannel("text"), heard = new Promise(done => two.ondatachannel = event => event.channel.onmessage = message => done(message.data));
+	channel.onopen = () => channel.send("through");
+
+	await one.setLocalDescription();
+	await two.setRemoteDescription(one.localDescription);
+	await two.setLocalDescription();
+	await one.setRemoteDescription(two.localDescription);
+	const text = await Promise.race([heard, pause(5000).then(() => "nothing")]);
+	await pause(2500);
+
+	const result = `${one.connectionState}, text ${text}, lines ${one.getTransceivers().map(line => `${line.receiver.track.kind} ${line.currentDirection}`).join(" and ")}, received ${JSON.stringify(await received(one))} and ${JSON.stringify(await received(two))}`;
+	one.close();
+	two.close();
+	return result;
+}
+
+const parts = {
+	devices: async () => (await navigator.mediaDevices.enumerateDevices()).map(device => device.kind).join(" ") || "none",
+	"voice and video": () => call([sound(), pictures()]),
+	"voice only": () => call([sound()]),
+	"video only": () => call([pictures()]),
+	speech: () => typeof webkitSpeechRecognition,
+	...options.has("capture") && {
+		microphone: async () => (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().map(track => track.kind),
+		camera: async () => (await navigator.mediaDevices.getUserMedia({ video: true })).getTracks().map(track => track.kind),
+		both: async () => (await navigator.mediaDevices.getUserMedia({ audio: true, video: true })).getTracks().map(track => track.kind),
+	},
+};
+
+await say(`RTCPeerConnection is ${typeof RTCPeerConnection}`);
+if (typeof RTCPeerConnection !== "function") for (const name of ["voice and video", "voice only", "video only"]) delete parts[name];
+sounds.resume();
+for (const name in parts) await say(`${name}: ${await Promise.race([(async () => parts[name]())().catch(error => `${error.name}: ${error.message}`), pause(12000).then(() => "no answer")])}`);
+await say(`the sound source was ${sounds.state}`);
+await say("finished");
+window.testRunner?.notifyDone();
+</script>

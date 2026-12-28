@@ -1,0 +1,263 @@
+diff --git a/Source/JavaScriptCore/JavaScriptCore.xcodeproj/project.pbxproj b/Source/JavaScriptCore/JavaScriptCore.xcodeproj/project.pbxproj
+index a8552c07c40f..f57d97736b20 100644
+--- a/Source/JavaScriptCore/JavaScriptCore.xcodeproj/project.pbxproj
++++ b/Source/JavaScriptCore/JavaScriptCore.xcodeproj/project.pbxproj
+@@ -12546,8 +12546,8 @@
+ 			inputFileListPaths = (
+ 			);
+ 			inputPaths = (
+-				"$(SDKROOT)$(WK_ALTERNATE_WEBKIT_SDK_PATH)$(WK_LIBRARY_HEADERS_FOLDER_PATH)/bmalloc/bmalloc.json",
+-				"$(SDKROOT)$(WK_ALTERNATE_WEBKIT_SDK_PATH)$(WK_LIBRARY_HEADERS_FOLDER_PATH)/wtf/WTF.json",
++				"$(BUILT_PRODUCTS_DIR)$(WK_LIBRARY_HEADERS_FOLDER_PATH)/bmalloc/bmalloc.json",
++				"$(BUILT_PRODUCTS_DIR)$(WK_LIBRARY_HEADERS_FOLDER_PATH)/wtf/WTF.json",
+ 			);
+ 			name = "Fix up SDKROOT path in TAPI filelists (install only)";
+ 			outputFileListPaths = (
+diff --git a/Source/JavaScriptCore/assembler/FastJITPermissions.h b/Source/JavaScriptCore/assembler/FastJITPermissions.h
+index 0fd60f0de896..c7ba24d29ab8 100644
+--- a/Source/JavaScriptCore/assembler/FastJITPermissions.h
++++ b/Source/JavaScriptCore/assembler/FastJITPermissions.h
+@@ -34,7 +34,7 @@
+ 
+ #include <wtf/Platform.h>
+ 
+-#if USE(INLINE_JIT_PERMISSIONS_API)
++#if USE(INLINE_JIT_PERMISSIONS_API) || PLATFORM(IOS)
+ #include <BrowserEngineCore/BEMemory.h>
+ 
+ static ALWAYS_INLINE bool threadSelfRestrictSupported()
+diff --git a/Source/JavaScriptCore/runtime/JSGlobalObject.h b/Source/JavaScriptCore/runtime/JSGlobalObject.h
+index 787400eabdb6..cf88d3fa106a 100644
+--- a/Source/JavaScriptCore/runtime/JSGlobalObject.h
++++ b/Source/JavaScriptCore/runtime/JSGlobalObject.h
+@@ -35,7 +35,7 @@
+ #if USE(APPLE_INTERNAL_SDK)
+ #include <WebKitAdditions/JSGlobalObjectAdditions.h>
+ #else
+-#define JS_GLOBAL_OBJECT_ADDITIONS_1
++#define JS_GLOBAL_OBJECT_ADDITIONS_1 void* m_privateField { nullptr }
+ #define JS_GLOBAL_OBJECT_ADDITIONS_2
+ #define JS_GLOBAL_OBJECT_ADDITIONS_3
+ #define JS_GLOBAL_OBJECT_ADDITIONS_4
+diff --git a/Source/WTF/wtf/Assertions.h b/Source/WTF/wtf/Assertions.h
+index 06f046893732..7a994760957c 100644
+--- a/Source/WTF/wtf/Assertions.h
++++ b/Source/WTF/wtf/Assertions.h
+@@ -815,13 +815,13 @@ inline void compilerFenceForCrash()
+ #define CRASH_WITH_INFO(...) do { \
+         WTF::isIntegralOrPointerType(__VA_ARGS__); \
+         compilerFenceForCrash(); \
+-        WTFCrashWithInfo(__LINE__, __FILE__, WTF_PRETTY_FUNCTION, __COUNTER__, ##__VA_ARGS__); \
++        WTFCrashWithInfo(0, "", "", 0, ##__VA_ARGS__); \
+     } while (false)
+ #else
+ #define CRASH_WITH_INFO(...) do { \
+         WTF::isIntegralOrPointerType(__VA_ARGS__); \
+         compilerFenceForCrash(); \
+-        WTFCrashWithInfo(__LINE__, __FILE__, WTF_PRETTY_FUNCTION, __COUNTER__ __VA_OPT__(,) __VA_ARGS__); \
++        WTFCrashWithInfo(0, "", "", 0 __VA_OPT__(,) __VA_ARGS__); \
+     } while (false)
+ #endif
+ #endif // CRASH_WITH_INFO
+diff --git a/Source/WTF/wtf/URL.cpp b/Source/WTF/wtf/URL.cpp
+index b11d1ca02b57..aec9b4e6cd5c 100644
+--- a/Source/WTF/wtf/URL.cpp
++++ b/Source/WTF/wtf/URL.cpp
+@@ -247,7 +247,7 @@ StringView URL::fragmentIdentifier() const
+ }
+ 
+ // https://wicg.github.io/scroll-to-text-fragment/#the-fragment-directive
+-String URL::consumefragmentDirective()
++String URL::consumeFragmentDirective()
+ {
+     ASCIILiteral fragmentDirectiveDelimiter = ":~:"_s;
+     auto fragment = fragmentIdentifier();
+diff --git a/Source/WTF/wtf/URL.h b/Source/WTF/wtf/URL.h
+index 750dc7df0b01..0655fe524e33 100644
+--- a/Source/WTF/wtf/URL.h
++++ b/Source/WTF/wtf/URL.h
+@@ -216,7 +216,7 @@ public:
+ 
+     WTF_EXPORT_PRIVATE void setFragmentIdentifier(StringView);
+     WTF_EXPORT_PRIVATE void removeFragmentIdentifier();
+-    WTF_EXPORT_PRIVATE String consumefragmentDirective();
++    WTF_EXPORT_PRIVATE String consumeFragmentDirective();
+     WTF_EXPORT_PRIVATE void removeQueryAndFragmentIdentifier();
+ 
+     WTF_EXPORT_PRIVATE static bool hostIsIPAddress(StringView);
+diff --git a/Source/WebCore/PAL/pal/spi/ios/UIKitSPI.h b/Source/WebCore/PAL/pal/spi/ios/UIKitSPI.h
+index 4edcf9b7e33b..6895829caece 100644
+--- a/Source/WebCore/PAL/pal/spi/ios/UIKitSPI.h
++++ b/Source/WebCore/PAL/pal/spi/ios/UIKitSPI.h
+@@ -186,6 +186,7 @@ typedef NS_ENUM(NSInteger, _UIDataOwner) {
+ + (UIColor *)tableCellDefaultSelectionTintColor;
+ @end
+ 
++#ifndef __IPHONE_27_0 // public in this SDK
+ typedef NS_ENUM(NSUInteger, NSTextBlockValueType) {
+     NSTextBlockAbsoluteValueType    = 0, // Absolute value in points
+     NSTextBlockPercentageValueType  = 1 // Percentage value (out of 100)
+@@ -218,6 +219,8 @@ typedef NS_ENUM(NSUInteger, NSTextBlockVerticalAlignment) {
+     NSTextBlockBaselineAlignment    = 3
+ };
+ 
++#endif
++
+ typedef NS_ENUM(NSUInteger, NSTextTabType) {
+     NSLeftTabStopType = 0,
+     NSRightTabStopType,
+@@ -233,6 +236,7 @@ typedef NS_ENUM(NSUInteger, NSTextTabType) {
+ - (id)initWithType:(NSTextTabType)type location:(CGFloat)loc;
+ @end
+ 
++#ifndef __IPHONE_27_0 // in the SDK
+ @interface NSTextBlock : NSObject
+ - (void)setValue:(CGFloat)val type:(NSTextBlockValueType)type forDimension:(NSTextBlockDimension)dimension;
+ - (void)setBackgroundColor:(UIColor *)color;
+@@ -241,10 +245,13 @@ typedef NS_ENUM(NSUInteger, NSTextTabType) {
+ - (void)setVerticalAlignment:(NSTextBlockVerticalAlignment)alignment;
+ @end
+ 
++#endif
++
+ @interface NSTextBlock (Internal)
+ - (void)_takeValuesFromTextBlock:(NSTextBlock *)other;
+ @end
+ 
++#ifndef __IPHONE_27_0
+ @interface NSTextTable : NSTextBlock
+ - (void)setNumberOfColumns:(NSUInteger)numCols;
+ - (void)setCollapsesBorders:(BOOL)flag;
+@@ -264,14 +271,20 @@ typedef NS_ENUM(NSUInteger, NSTextTabType) {
+ - (NSInteger)rowSpan;
+ @end
+ 
++#endif
++
+ @interface NSParagraphStyle ()
+ - (NSInteger)headerLevel;
++#ifndef __IPHONE_27_0
+ - (NSArray<NSTextBlock *> *)textBlocks;
++#endif
+ @end
+ 
+ @interface NSMutableParagraphStyle ()
+ - (void)setHeaderLevel:(NSInteger)level;
++#ifndef __IPHONE_27_0
+ - (void)setTextBlocks:(NSArray<NSTextBlock *> *)array;
++#endif
+ @end
+ 
+ #endif // PLATFORM(IOS_FAMILY)
+diff --git a/Source/WebCore/bindings/js/JSLocalDOMWindowCustom.h b/Source/WebCore/bindings/js/JSLocalDOMWindowCustom.h
+index 07e2e1793129..a0cfc483d85e 100644
+--- a/Source/WebCore/bindings/js/JSLocalDOMWindowCustom.h
++++ b/Source/WebCore/bindings/js/JSLocalDOMWindowCustom.h
+@@ -46,7 +46,7 @@ inline JSLocalDOMWindow* asJSLocalDOMWindow(JSC::JSGlobalObject* globalObject)
+ 
+ inline const JSLocalDOMWindow* asJSLocalDOMWindow(const JSC::JSGlobalObject* globalObject)
+ {
+-    return static_cast<const JSLocalDOMWindow*>(globalObject);
++    return JSC::jsCast<const JSLocalDOMWindow*>(globalObject);
+ }
+ 
+ inline JSLocalDOMWindow* mainWorldGlobalObject(LocalFrame* frame)
+diff --git a/Source/WebCore/css/StyleSheetContents.h b/Source/WebCore/css/StyleSheetContents.h
+index 55844610a157..464c1755d101 100644
+--- a/Source/WebCore/css/StyleSheetContents.h
++++ b/Source/WebCore/css/StyleSheetContents.h
+@@ -184,6 +184,9 @@ private:
+     bool m_didLoadErrorOccur { false };
+     bool m_usesStyleBasedEditability { false };
+     bool m_isMutable { false };
++#if !defined(__arm64e__)
++    bool m_appleHasResolvedNesting { false }; // only in Apple's 17.7.12
++#endif
+     mutable std::optional<bool> m_hasNestingRulesCache;
+     unsigned m_inMemoryCacheCount { 0 };
+ 
+diff --git a/Source/WebCore/dom/Document.cpp b/Source/WebCore/dom/Document.cpp
+index 050827eaad32..591ac1cc7a3f 100644
+--- a/Source/WebCore/dom/Document.cpp
++++ b/Source/WebCore/dom/Document.cpp
+@@ -28,6 +28,9 @@
+ #include "config.h"
+ #include "Document.h"
+ 
++#include "JSLocalDOMWindow.h"
++#include "JSDOMGlobalObject.h"
++
+ #include "AXObjectCache.h"
+ #include "ApplicationManifest.h"
+ #include "Attr.h"
+@@ -4004,7 +4007,7 @@ void Document::setURL(const URL& url)
+     if (newURL == m_url)
+         return;
+ 
+-    m_fragmentDirective = newURL.consumefragmentDirective();
++    m_fragmentDirective = newURL.consumeFragmentDirective();
+ 
+     if (SecurityOrigin::shouldIgnoreHost(newURL))
+         newURL.setHostAndPort({ });
+diff --git a/Source/WebCore/page/Page.h b/Source/WebCore/page/Page.h
+index bd368d9cebbe..5507f3009168 100644
+--- a/Source/WebCore/page/Page.h
++++ b/Source/WebCore/page/Page.h
+@@ -1157,6 +1157,7 @@ private:
+     UniqueRef<EditorClient> m_editorClient;
+     Ref<Frame> m_mainFrame;
+     URL m_mainFrameURL;
++    alignas(8) char m_applePrivateMainFrameState[16]; // private field of Apple's build, only keeps the offsets
+ 
+     RefPtr<PluginData> m_pluginData;
+ 
+diff --git a/Source/WebCore/platform/graphics/avfoundation/objc/MediaPlayerPrivateMediaSourceAVFObjC.mm b/Source/WebCore/platform/graphics/avfoundation/objc/MediaPlayerPrivateMediaSourceAVFObjC.mm
+index 00a0cd0e0fb1..4aadd01263dd 100644
+--- a/Source/WebCore/platform/graphics/avfoundation/objc/MediaPlayerPrivateMediaSourceAVFObjC.mm
++++ b/Source/WebCore/platform/graphics/avfoundation/objc/MediaPlayerPrivateMediaSourceAVFObjC.mm
+@@ -69,6 +69,12 @@
+ @property (assign, nonatomic) BOOL preventsAutomaticBackgroundingDuringVideoPlayback;
+ @end
+ 
++// The current SDK hides these two on iOS.
++@protocol TsumugiVideoFrameCounts
++- (unsigned long)totalNumberOfVideoFrames;
++- (unsigned long)numberOfCorruptedVideoFrames;
++@end
++
+ namespace WebCore {
+ 
+ String convertEnumerationToString(MediaPlayerPrivateMediaSourceAVFObjC::SeekState enumerationValue)
+@@ -888,7 +894,7 @@ std::optional<VideoPlaybackQualityMetrics> MediaPlayerPrivateMediaSourceAVFObjC:
+         };
+     }
+ 
+-    auto metrics = [m_sampleBufferDisplayLayer videoPerformanceMetrics];
++    id metrics = [m_sampleBufferDisplayLayer videoPerformanceMetrics];
+     if (!metrics)
+         return std::nullopt;
+ 
+@@ -899,9 +905,9 @@ ALLOW_NEW_API_WITHOUT_GUARDS_BEGIN
+ ALLOW_NEW_API_WITHOUT_GUARDS_END
+ 
+     return VideoPlaybackQualityMetrics {
+-        static_cast<uint32_t>([metrics totalNumberOfVideoFrames]),
++        static_cast<uint32_t>([(id<TsumugiVideoFrameCounts>)metrics totalNumberOfVideoFrames]),
+         static_cast<uint32_t>([metrics numberOfDroppedVideoFrames]),
+-        static_cast<uint32_t>([metrics numberOfCorruptedVideoFrames]),
++        static_cast<uint32_t>([(id<TsumugiVideoFrameCounts>)metrics numberOfCorruptedVideoFrames]),
+         [metrics totalFrameDelay],
+         displayCompositedFrames,
+     };
+diff --git a/Source/WebCore/style/StyleScopeRuleSets.cpp b/Source/WebCore/style/StyleScopeRuleSets.cpp
+index 87fca0debdc4..a1d13630d465 100644
+--- a/Source/WebCore/style/StyleScopeRuleSets.cpp
++++ b/Source/WebCore/style/StyleScopeRuleSets.cpp
+@@ -31,6 +31,7 @@
+ 
+ #include "CSSStyleSheet.h"
+ #include "CascadeLevel.h"
++#include "DocumentInlines.h"
+ #include "ExtensionStyleSheets.h"
+ #include "FrameLoader.h"
+ #include "HTMLNames.h"

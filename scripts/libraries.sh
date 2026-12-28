@@ -1,5 +1,5 @@
 #!/bin/bash
-# usage: libraries.sh [support|join]   converts iOS 17's WebKit into build/universal/14 (for iOS 14 and 15) and build/universal/16 (for iOS 16 and 17), for both chip types; "support" only rebuilds our own libraries, "join" only signs and joins
+# usage: libraries.sh [support|join]   converts iOS 17's WebKit into build/universal/14 (for iOS 14 and 15) and build/universal/16 (for iOS 16 and 17), for both chip types, and adds the later fixes; "support" only rebuilds our own libraries, "join" only signs and joins
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ "${1:-}" = join ] || scripts/support.sh
@@ -17,6 +17,7 @@ if [ -z "${1:-}" ]; then
     python3 scripts/converter/growth.py
     export -f convert
     printf '%s\n' "16 arm64e" "16 arm64" "14 arm64" "14 arm64e" | xargs -P 2 -I{} bash -c 'convert {}'
+    scripts/fixes/build.sh
 fi
 
 join() {

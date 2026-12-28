@@ -1,0 +1,8 @@
+# functions we replace whose arguments Apple's link step moved: register moves (in this order) that put them back, or xA=&xB for the address of what xB holds; check_arguments.py checks the result
+# performDNSLookup: Apple left out the unused "this"
+__ZN7WebCore20DNSResolveQueueCFNet16performDNSLookupERKN3WTF6StringEONS1_3RefINS0_24CompletionHandlerWrapperENS1_12RawPtrTraitsIS6_EEEE x2=x1 x1=x0
+# SMILTimeContainer::unschedule: Apple passes what the QualifiedName holds, not a reference to it
+__ZN7WebCore17SMILTimeContainer10unscheduleEPNS_14SVGSMILElementEPNS_10SVGElementERKNS_13QualifiedNameE x3=&x3
+# the next two return an object; Apple passes the place for it as the first argument instead of in x8
+__ZN7WebCore5Style13ScopeRuleSets30evaluateDynamicMediaQueryRulesERKNS_2MQ19MediaQueryEvaluatorE x8=x0 x0=x1 x1=x2
+__ZN7WebCoreL26createExtensionsStyleSheetERNS_8DocumentEN3WTF3URLERKNS2_6StringENS_14UserStyleLevelE x8=x0 x0=x1 x1=x2 x2=x3 x3=x4

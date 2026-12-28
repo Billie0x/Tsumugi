@@ -1,0 +1,66 @@
+# files that lean on a neighbour in WebKit's bundled sources, and the headers they need when they are compiled alone
+WebCore/svg/SVGTitleElement.cpp SVGSVGElement.h SVGElementTypeHelpers.h
+WebCore/svg/SVGTextPathElement.cpp SVGPathElement.h SVGElementTypeHelpers.h
+WebCore/html/HTMLElement.cpp Quirks.h
+WebCore/Modules/webaudio/OfflineAudioContext.cpp AudioNodeOutput.h
+WebCore/css/StyleRule.cpp StyleSheetContents.h
+WebCore/dom/DeviceMotionEvent.cpp LocalDOMWindow.h
+WebCore/html/HTMLImageLoader.cpp MIMETypeRegistry.h
+WebCore/editing/cocoa/EditorCocoa.mm TextRecognitionResult.h
+WebCore/accessibility/ios/AccessibilityObjectIOS.mm extra/AXRuntimeLink.h Text.h
+WebCore/crypto/mac/CryptoAlgorithmAES_CTRMac.cpp CommonCrypto/CommonCrypto.h
+WebCore/crypto/mac/CryptoUtilitiesCocoa.cpp CommonCrypto/CommonCrypto.h pal/spi/cocoa/CommonCryptoSPI.h
+WebCore/editing/cocoa/HTMLConverter.mm extra/TextBlock.h
+WebCore/layout/formattingContexts/inline/ruby/RubyFormattingContext.cpp InlineLevelBox.h
+WebCore/page/SecurityOriginData.cpp wtf/cocoa/RuntimeApplicationChecksCocoa.h
+WebCore/page/cocoa/WebTextIndicatorLayer.mm QuartzCore/QuartzCore.h
+WebCore/platform/graphics/cocoa/VideoMediaSampleRenderer.mm CoreMedia/CoreMedia.h
+WebCore/platform/graphics/cocoa/VP9UtilitiesCocoa.mm MediaRange.h
+WebCore/platform/graphics/cocoa/controls/ControlFactoryCocoa.mm ApplePayButtonCocoa.h
+WebCore/rendering/RenderThemeIOS.mm RenderProgress.h
+WebCore/rendering/svg/RenderSVGResourceMasker.cpp SVGMaskElement.h SVGElementTypeHelpers.h
+WebCore/workers/service/ServiceWorkerRegistration.cpp PushNotificationEvent.h
+WebCore/xml/XSLTProcessorLibxslt.cpp XMLDocumentParserScope.h
+WebCore/platform/graphics/avfoundation/objc/CDMSessionMediaSourceAVFObjC.mm JavaScriptCore/TypedArrayInlines.h
+WebCore/loader/MediaResourceLoader.cpp DocumentInlines.h
+WebKit/GPUProcess/graphics/RemoteImageBufferSet.cpp WebKitUsing.h
+WebKit/GPUProcess/media/RemoteAudioSessionProxyManager.cpp GPUConnectionToWebProcess.h
+WebKit/NetworkProcess/NetworkSocketChannel.cpp NetworkSession.h NetworkSessionCocoa.h WebSocketTaskCocoa.h
+WebKit/GPUProcess/GPUProcess.cpp WebKitUsing.h WebCore/PlatformMediaSessionManager.h WebCore/MediaSessionManagerCocoa.h
+WebKit/NetworkProcess/Notifications/WebPushDaemonConnection.cpp NetworkProcess.h NetworkSession.h
+WebKit/NetworkProcess/Notifications/NetworkNotificationManager.cpp NetworkProcess.h WebCore/PushPermissionState.h
+WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp WebProcess.h
+WebKit/WebProcess/GPU/media/RemoteVideoCodecFactory.cpp WebKitUsing.h
+WebKit/WebProcess/Plugins/PluginView.cpp PDFPluginBase.h
+WebKit/NetworkProcess/cocoa/NetworkSessionCocoa.mm NetworkDataTaskCocoa.h WebCore/ResourceRequestCFNet.h
+WebKit/NetworkProcess/Notifications/Cocoa/WebPushDaemonConnectionCocoa.mm NetworkSession.h
+WebKit/NetworkProcess/PrivateClickMeasurement/cocoa/PrivateClickMeasurementConnectionCocoa.mm NetworkSession.h NetworkProcess.h
+WebKit/NetworkProcess/webrtc/NetworkRTCUDPSocketCocoa.mm NetworkRTCUtilitiesCocoa.h
+WebKit/GPUProcess/cocoa/GPUConnectionToWebProcessCocoa.mm GPUProcess.h
+WebKit/GPUProcess/media/cocoa/RemoteMediaPlayerProxyCocoa.mm WebKitUsing.h WebCore/VideoFrameMetadata.h WebCore/VideoFrame.h RemoteVideoFrameObjectHeap.h
+WebKit/Shared/Cocoa/WebIconUtilities.mm WebKitUsing.h
+WebKit/Shared/RemoteLayerTree/RemoteLayerWithInProcessRenderingBackingStore.mm PlatformCALayerRemote.h
+WebKit/Shared/RemoteLayerTree/RemoteLayerWithRemoteRenderingBackingStore.mm PlatformCALayerRemote.h
+WebKit/Shared/RemoteLayerTree/RemoteLayerBackingStoreCollection.mm WebKitUsing.h PlatformCALayerRemote.h WebProcess.h
+WebKit/WebProcess/WebPage/RemoteLayerTree/RemoteLayerTreeContext.mm WebKitUsing.h PlatformCALayerRemote.h
+WebKit/WebProcess/WebPage/RemoteLayerTree/PlatformCALayerRemoteHost.mm WebKitUsing.h RemoteLayerTreeContext.h
+WebKit/UIProcess/API/Cocoa/WKContextMenuElementInfo.mm WebCore/WebCoreObjCExtras.h
+WebKit/UIProcess/API/Cocoa/WKURLSchemeTask.mm WebCore/WebCoreObjCExtras.h
+WebKit/UIProcess/API/Cocoa/WKWebsiteDataRecord.mm wtf/cocoa/VectorCocoa.h
+WebKit/UIProcess/API/Cocoa/WKWebpagePreferences.mm wtf/cocoa/VectorCocoa.h
+WebKit/UIProcess/API/Cocoa/WKWebsiteDataStore.mm wtf/cocoa/VectorCocoa.h WKPreferencesInternal.h
+WebKit/UIProcess/API/Cocoa/NSAttributedString.mm WebPageProxy.h
+WebKit/UIProcess/API/Cocoa/WKBrowsingContextController.mm wtf/cocoa/TypeCastsCocoa.h
+WebKit/UIProcess/Cocoa/SOAuthorization/SubFrameSOAuthorizationSession.mm WebCore/HTTPParsers.h APIFrameHandle.h
+WebKit/UIProcess/Cocoa/WebPageProxyCocoa.mm WebProcessPool.h WebProcessProxy.h
+WebKit/UIProcess/RemoteLayerTree/ios/RemoteLayerTreeHostIOS.mm WebPreferences.h
+WebKit/WebProcess/cocoa/RemoteRealtimeVideoSource.cpp UserMediaCaptureManagerProxyMessages.h
+WebKit/WebProcess/ApplePay/WebPaymentCoordinator.cpp NetworkProcessConnection.h
+WebKit/WebProcess/GPU/media/cocoa/MediaPlayerPrivateRemoteCocoa.mm WebProcess.h
+WebKit/WebProcess/GPU/media/cocoa/VideoLayerRemoteCocoa.mm WebKitUsing.h
+WebKit/generated/RemoteMediaSessionHelperProxyMessageReceiver.cpp WebCore/MediaPlaybackTarget.h
+WebKit/UIProcess/API/C/mac/WKNotificationPrivateMac.mm WKAPICast.h
+WebKit/Shared/APIWebArchiveResource.mm wtf/URL.h
+WebKit/WebProcess/WebPage/WebPage.cpp WebKitTouch.h
+WebKit/Shared/Cocoa/SandboxExtensionCocoa.mm WebKitMemset.h
+WebKit/GPUProcess/media/RemoteVideoFrameObjectHeap.mm WebKitUsing.h
