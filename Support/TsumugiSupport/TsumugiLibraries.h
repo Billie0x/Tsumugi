@@ -11,6 +11,7 @@
 #import "../../Shared/TsumugiSettings/TsumugiSettings.h"
 #import "TsumugiMedia.h"
 #import "TsumugiMissingMethods.h"
+#import "TsumugiPagePermissions.h"
 #import "TsumugiPreferences.h"
 #import "TsumugiUserAgent.h"
 
@@ -21,9 +22,6 @@ extern void xpc_connection_set_bootstrap(xpc_connection_t connection, xpc_object
 extern void _CFBundleSetupXPCBootstrap(xpc_object_t bootstrap);
 
 NSString *TsumugiSiblingPath(NSString *name);
-
-// What the user chose, read once from the folder above this library.
-NSDictionary<NSString *, id> *TsumugiCurrentSettings(void);
 
 TSUMUGI_EXPORT void *TsumugiOpenLibrary(const char *path, int mode);
 TSUMUGI_EXPORT void *TsumugiBundleFunction(CFBundleRef bundle, CFStringRef name);

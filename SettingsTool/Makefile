@@ -3,6 +3,7 @@ TOOL_NAME = tsumugi-settings
 
 $(TOOL_NAME)_FILES = main.m $(wildcard $(abspath ../Shared/TsumugiSettings)/*.m)
 $(TOOL_NAME)_CFLAGS = -fobjc-arc
+$(TOOL_NAME)_FRAMEWORKS = CFNetwork
 $(TOOL_NAME)_INSTALL_PATH = /usr/libexec
 $(TOOL_NAME)_CODESIGN_FLAGS = -Sentitlements.plist
 

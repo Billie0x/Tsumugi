@@ -11,7 +11,6 @@
 @protocol TsumugiPreferences
 + (NSArray *)_internalDebugFeatures;
 + (NSArray *)_experimentalFeatures;
-- (void)_setWebGLEnabled:(BOOL)enabled;
 - (void)_setEnabled:(BOOL)enabled forInternalDebugFeature:(id)feature;
 - (void)_setEnabled:(BOOL)enabled forExperimentalFeature:(id)feature;
 @end

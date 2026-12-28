@@ -83,6 +83,22 @@ static BOOL TsumugiSave(NSDictionary<NSString *, id> *settings) {
 	return saved;
 }
 
+// Safari and its in-app sheet stay open in the background, and an app only picks its WebKit when it starts.
+static void TsumugiCloseSafari(void) {
+	int room = proc_listallpids(NULL, 0) + 64;
+	pid_t *processes = calloc((size_t)room, sizeof(pid_t));
+	int count = proc_listallpids(processes, room * (int)sizeof(pid_t));
+
+	for (int index = 0; index < count; index++) {
+		char path[4096] = {0};
+		if (proc_pidpath(processes[index], path, sizeof path) <= 0) continue;
+
+		if ([@[@"MobileSafari", @"SafariViewService"] containsObject:@(path).lastPathComponent]) kill(processes[index], SIGKILL);
+	}
+
+	free(processes);
+}
+
 int main(int argc, char *argv[]) {
 	@autoreleasepool {
 		if (!TsumugiIsAllowed()) return TsumugiNotAllowed;
@@ -91,9 +107,16 @@ int main(int argc, char *argv[]) {
 
 		// The package runs this with "refresh" when it's updated, which leaves out settings that no longer exist.
 		BOOL refresh = argc == 2 && !strcmp(argv[1], "refresh");
-		NSDictionary<NSString *, id> *settings = refresh ? TsumugiReadSettings(TsumugiSettingsFolder()) : TsumugiReadInput();
+		NSDictionary<NSString *, id> *stored = TsumugiReadSettings(TsumugiSettingsFolder());
+		NSDictionary<NSString *, id> *settings = refresh ? stored : TsumugiReadInput();
 		if (!settings) return TsumugiNotUnderstood;
 
-		return TsumugiSave(settings) ? TsumugiSaved : TsumugiNotWritten;
+		if (!TsumugiSave(settings)) return TsumugiNotWritten;
+
+		if (TsumugiSettingIsOn(settings, TSUMUGI_SETTING_ENABLED) != TsumugiSettingIsOn(stored, TSUMUGI_SETTING_ENABLED)) TsumugiCloseSafari();
+
+		// Open apps give their pages new processes where something changed.
+		notify_post(TSUMUGI_SETTINGS_CHANGED);
+		return TsumugiSaved;
 	}
 }

@@ -1,7 +1,8 @@
 #pragma once
 
-#import "TsumugiCompilerListController.h"
-#import "TsumugiListController.h"
+#import "../Helpers/TsumugiWebsite.h"
+#import "TsumugiRuleListController.h"
+#import "TsumugiSettingsListController.h"
 
-@interface TsumugiRootListController : TsumugiListController
+@interface TsumugiRootListController : TsumugiSettingsListController
 @end

@@ -1,5 +1,10 @@
 #import "TsumugiUserAgent.h"
 
+// What WebKit puts there for an app without a name. Pages for a Mac don't get it.
+static NSString *const TsumugiNoAppName = @"Mobile/15E148";
+
+static NSHashTable<WKWebView *> *TsumugiWebViews;
+
 CFDictionaryRef TsumugiCopySystemVersion(void) {
 	CFDictionaryRef system = _CFCopySystemVersionDictionary();
 	if (!system) return NULL;
@@ -36,6 +41,44 @@ static void TsumugiChangeNameSetter(Class class, NSString *selectorName) {
 	}));
 }
 
+static void TsumugiRememberWebViews(Class class) {
+	SEL selector = NSSelectorFromString(@"_initializeWithConfiguration:");
+	Method method = class_getInstanceMethod(class, selector);
+	if (!method) return;
+
+	TsumugiWebViews = [NSHashTable weakObjectsHashTable];
+	void (*original)(id, SEL, id) = (void (*)(id, SEL, id))method_getImplementation(method);
+	method_setImplementation(method, imp_implementationWithBlock(^(WKWebView *view, WKWebViewConfiguration *configuration) {
+		original(view, selector, configuration);
+		[TsumugiWebViews addObject:view];
+	}));
+}
+
+// WebKit doesn't say which view asks. It only matters in apps that give their views different names.
+static WKWebView *TsumugiWebViewFor(NSString *website) {
+	WKWebView *best;
+	NSInteger bestMatch = -1;
+	for (WKWebView *view in TsumugiWebViews) {
+		NSInteger match = ([view.URL.host isEqualToString:website] ? 2 : 0) + (view.window ? 1 : 0);
+		if (view.customUserAgent.length || match <= bestMatch) continue;
+
+		best = view;
+		bestMatch = match;
+	}
+
+	return best;
+}
+
+NSDictionary<NSString *, NSString *> *TsumugiOwnUserAgentParts(NSString *website) {
+	NSMutableDictionary<NSString *, NSString *> *parts = [[TsumugiStandardIdentity() dictionaryWithValuesForKeys:TsumugiUserAgentKeys()] mutableCopy];
+	NSArray<NSString *> *safari = @[@"com.apple.mobilesafari", @"com.apple.SafariViewService"];
+	if ([safari containsObject:NSBundle.mainBundle.bundleIdentifier ?: @""]) return parts;
+
+	NSString *name = [TsumugiWebViewFor(website) _applicationNameForUserAgent] ?: TsumugiNoAppName;
+	parts[TSUMUGI_SETTING_BROWSER] = TsumugiPosesAsMac() && [name isEqualToString:TsumugiNoAppName] ? nil : name;
+	return parts;
+}
+
 void TsumugiPrepareUserAgent(void) {
 	static BOOL done;
 	Class view = done ? Nil : TsumugiOwnClass("WKWebView");
@@ -43,6 +86,7 @@ void TsumugiPrepareUserAgent(void) {
 	if (!view || !configuration) return;
 
 	done = YES;
+	TsumugiRememberWebViews(view);
 	TsumugiChangeName(configuration, @"applicationNameForUserAgent");
 	TsumugiChangeName(configuration, @"_applicationNameForDesktopUserAgent");
 	TsumugiChangeNameSetter(configuration, @"setApplicationNameForUserAgent:");

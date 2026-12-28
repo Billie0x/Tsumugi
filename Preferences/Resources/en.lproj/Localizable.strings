@@ -4,23 +4,17 @@
 /* Button that closes a question without changing anything. */
 "common.cancel" = "Cancel";
 
-/* Shown under the last group of switches. It is about every setting on the page. */
-"general.footer" = "Changes reach an app the next time it opens.";
+/* Switch at the top of the page. It turns the whole tweak on and off. */
+"enable.title" = "Enable";
 
-/* Shown at the top of the page on iOS 17.7 and later, where Tsumugi does nothing. */
-"general.not_needed" = "This iOS version already has this WebKit or a newer one, so Tsumugi does nothing here.";
+/* Shown under the switch that turns the whole tweak on and off. */
+"enable.footer" = "Restart apps for this to take effect.";
 
-/* Shown at the top of the page on iOS 17 with a jailbreak that can't load tweaks into a part of WebKit that Tsumugi needs. */
-"general.blocked" = "This jailbreak doesn't let tweaks change the part of WebKit that draws pages on iOS 17, so Tsumugi stays off.";
+/* Shown under the first switch on iOS 17.7 and later, where Tsumugi does nothing. */
+"enable.not_needed" = "Your iOS version already has this WebKit or a newer one, so Tsumugi isn't doing anything.";
 
-/* Header for settings that websites can notice. */
-"websites.title" = "Websites";
-
-/* Switch. WebGL is the name of a web standard for 3D graphics, so don't translate it. */
-"websites.webgl" = "WebGL";
-
-/* Switch for voice and video calls made on websites. */
-"websites.calls" = "Voice and video calls";
+/* Shown under the first switch on iOS 17 with a jailbreak that can't load tweaks into a part of WebKit that Tsumugi needs. */
+"enable.blocked" = "Tsumugi is off because your jailbreak can't load tweaks into the part of WebKit that draws pages on iOS 17.";
 
 /* Header for settings that change how easily a website can attack the device. */
 "security.title" = "Security";
@@ -28,62 +22,122 @@
 /* Switch. WebAssembly is the name of a web standard, so don't translate it. */
 "security.webassembly" = "WebAssembly";
 
-/* Shown under the JIT and WebAssembly settings while the JIT is off. */
-"security.footer" = "With the JIT off, heavy web games and editors are slow or don't work. WebAssembly needs the full JIT.";
+/* Shown under the JIT and WebAssembly settings. "Full" is the last choice of the JIT setting. */
+"security.footer" = "WebAssembly needs the full JIT.";
 
-/* Shown under the JIT and WebAssembly settings while the JIT is set to Basic. */
-"security.footer_basic" = "The basic JIT is on. Websites have more ways to attack this device than with it off.";
-
-/* Shown under the JIT and WebAssembly settings while the JIT is set to Full. */
-"security.footer_full" = "The full JIT is on. Websites can use its known bugs to attack this device. Turn it off when you no longer need it.";
-
-/* Row and page title. The JIT is the part of WebKit that turns scripts into machine code. Don't translate JIT. */
+/* Name of a setting. The JIT is the part of WebKit that turns scripts into machine code. Don't translate JIT. */
 "jit.title" = "JavaScript JIT";
 
-/* Choice that leaves the JIT off. */
+/* Choice that leaves the JIT off. It is one of three in a menu, and the row shows it next to the name of the setting. */
 "jit.off" = "Off";
 
-/* Choice that turns on only the simplest part of the JIT. */
+/* Choice that turns on only the simplest part of the JIT. It is one of three in a menu, and the row shows it next to the name of the setting. */
 "jit.basic" = "Basic";
 
-/* Choice that turns on all of the JIT. */
+/* Choice that turns on all of the JIT. It is one of three in a menu, and the row shows it next to the name of the setting. */
 "jit.full" = "Full";
 
-/* Shown under the JIT choices. */
-"jit.footer" = "The JIT makes scripts faster. It is also the part of WebKit that attackers have used most, and this version of it has bugs that Apple fixed only in later iOS versions.";
-
-/* Title of the warning before the basic JIT is turned on. */
+/* Title of the question asked before the basic JIT is turned on. */
 "jit.basic_title" = "Turn on the basic JIT?";
 
-/* Warning before the basic JIT is turned on. */
-"jit.basic_message" = "This makes heavy pages faster and leaves out the parts of the JIT that attackers have used most. It still has bugs that Apple fixed only in later iOS versions, so a website has more ways to attack this device than with the JIT off.";
+/* Question asked before the basic JIT is turned on. */
+"jit.basic_message" = "Heavy pages run faster, and the parts of the JIT that attackers have used most stay off. It still has bugs that Apple only fixed in later iOS versions, so websites have more ways to attack this device than with the JIT off.";
 
-/* Button that turns the basic JIT on. */
-"jit.basic_action" = "Turn on";
+/* Title of the question asked before the full JIT is turned on. */
+"jit.full_title" = "Turn on the full JIT?";
 
-/* Title of the first warning before the full JIT is turned on. */
-"jit.first_title" = "Turn on the full JIT?";
+/* Question asked before the full JIT is turned on for every website. */
+"jit.full_message" = "The full JIT has bugs that Apple only fixed in later iOS versions. Attackers have used bugs like these to take over phones through a web page, without a tap. Turning it on here covers every app and website, including ads. If you only need it for one website, add a rule for that website instead.";
 
-/* First warning before the full JIT is turned on. */
-"jit.first_message" = "This WebKit has bugs in its JIT that Apple fixed only in later iOS versions. Attackers have used bugs like these to take over phones from a web page, without a tap. Tsumugi keeps the JIT off for this reason.";
+/* Button that turns the basic or the full JIT on. */
+"jit.action" = "Turn on";
 
-/* Button that goes on to the second warning. */
-"jit.first_action" = "Continue";
+/* Header for parts of WebKit that websites can use. */
+"features.title" = "Web features";
 
-/* Title of the second and last warning before the full JIT is turned on. */
-"jit.second_title" = "Every website gets this";
+/* Switch. WebGL is the name of a web standard for 3D graphics, so don't translate it. */
+"features.webgl" = "WebGL";
 
-/* Second and last warning before the full JIT is turned on. */
-"jit.second_message" = "Turning on the JIT affects every app and website that uses Tsumugi, including ads inside pages. On a jailbroken device, an attack that gets through can reach your messages, photos and passwords.";
+/* Switch for the voice in calls made on websites. */
+"features.voice" = "Voice calls";
 
-/* Button that turns the full JIT on. */
-"jit.second_action" = "Turn on anyway";
+/* Switch for the picture in calls made on websites. */
+"features.video" = "Video calls";
+
+/* Shown under the switches for voice and video calls. */
+"features.footer" = "Websites can't use the microphone with voice calls off, or the camera with video calls off.";
+
+/* Header above five texts that tell websites which browser and device this is. */
+"agent.title" = "User agent";
+
+/* Name of a text field. It holds the first part of the text a browser sends to tell websites what it is, such as "iPhone; CPU iPhone OS 17_7_2 like Mac OS X". */
+"agent.device" = "Device";
+
+/* Name of a text field. It holds the second part of that text, the program that draws pages, such as "AppleWebKit/605.1.15 (KHTML, like Gecko)". */
+"agent.engine" = "Engine";
+
+/* Name of a text field. It holds the last part of that text, such as "Version/17.8.1 Mobile/15E148 Safari/604.1". */
+"agent.browser" = "Browser";
+
+/* Name of a text field. Websites know it as navigator.platform. It holds the kind of device, such as iPhone. */
+"agent.platform" = "Platform";
+
+/* Name of a text field. Websites know it as navigator.vendor. It holds the company that makes the browser. */
+"agent.vendor" = "Vendor";
+
+/* Title of the message shown when what was typed or pasted can't be one of the five texts. */
+"agent.wrong_title" = "Can't use this text";
+
+/* Shown when one of the five texts has letters it can't have or is too long. */
+"agent.wrong_message" = "Use one line of up to 1024 letters, numbers and symbols, without accents or emoji.";
+
+/* Shown when a complete user agent was pasted that has no device, engine and browser part. Don't translate "Mozilla/5.0" and keep the brackets. */
+"agent.wrong_form" = "A complete user agent has to look like this: Mozilla/5.0 (device) engine browser.";
+
+/* Header above the websites that have a rule. A rule gives one website its own settings. */
+"rules.title" = "Website rules";
+
+/* Shown under the button that adds a website. */
+"rules.footer" = "Websites you add here use their own rules.";
+
+/* Button that adds a website to the list, and the title of the question it asks. */
+"rules.add" = "Add website";
+
+/* Question asked before a website is added. */
+"rules.add_message" = "Enter a website, such as example.com.";
+
+/* Button that adds the website. */
+"rules.add_action" = "Add";
+
+/* Title of the message shown when a rule can't be for what was entered. */
+"rules.wrong_title" = "Can't add this website";
+
+/* Shown when a rule can't be for what was entered. */
+"rules.wrong_message" = "Enter one website, such as example.com. Shared endings like co.uk or github.io don't work.";
+
+/* Switch in a rule for example.com that makes it count for names like shop.example.com too. */
+"rules.subdomains" = "Include subdomains";
+
+/* Shown under the switch for subdomains. %@ is a website, such as example.com. */
+"rules.names_footer" = "When this is off, the rule only covers %@, with or without www. Anything the rule turns off stays off on subdomains either way.";
+
+/* Question asked before the full JIT is turned on for one website. */
+"rules.full_message" = "The full JIT has bugs that Apple only fixed in later iOS versions. Attackers have used bugs like these to take over phones through a web page, without a tap. Ads and everything else on this website get it too, so only turn it on for a website you trust.";
+
+/* Button that deletes one rule. */
+"rules.delete" = "Delete rule";
+
+/* Title of the question asked before one rule is deleted. */
+"rules.delete_title" = "Delete this rule?";
+
+/* Question asked before one rule is deleted. */
+"rules.delete_message" = "This website will use your main settings again.";
 
 /* Button that puts every setting back, and the title of the question it asks. */
 "reset.title" = "Reset settings";
 
 /* Question asked before every setting goes back to its standard value. */
-"reset.message" = "Every setting goes back to how it was when you installed Tsumugi.";
+"reset.message" = "This puts every setting back to its default and deletes all website rules.";
 
 /* Button that puts every setting back. */
 "reset.action" = "Reset";
@@ -92,4 +146,4 @@
 "failure.title" = "Couldn't save";
 
 /* Shown when a setting couldn't be saved. %d is a number that tells the developer what went wrong. */
-"failure.message" = "The setting wasn't changed. Install Tsumugi again. If that doesn't help, report code %d.";
+"failure.message" = "Your change wasn't saved. Try reinstalling Tsumugi. If it still happens, report code %d.";

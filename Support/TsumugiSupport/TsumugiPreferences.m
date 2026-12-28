@@ -34,17 +34,7 @@ static NSString *const TsumugiCamera = @"CaptureVideoInUIProcessEnabled";
 // Apple left this off in iOS 17 because the animation was missing. Some sites don't open without it, and what is there changes the page at once.
 static NSString *const TsumugiViewTransitions = @"ViewTransitionsEnabled";
 
-static NSString *const TsumugiWebGL = @"WebGLEnabled";
-static NSString *const TsumugiCalls = @"PeerConnectionEnabled";
-
-static BOOL TsumugiUserTurnedOff(NSString *key) {
-	NSString *setting = @{TsumugiWebGL: TSUMUGI_SETTING_WEBGL, TsumugiCalls: TSUMUGI_SETTING_CALLS}[key];
-	return setting && !TsumugiSettingIsOn(TsumugiCurrentSettings(), setting, YES);
-}
-
 static BOOL TsumugiMustStayOff(NSString *key) {
-	if (TsumugiUserTurnedOff(key)) return YES;
-
 	// Before iOS 16 the system refuses our passkey requests, and on iOS 15 they crash the app.
 	BOOL passkeys = NO;
 	if (@available(iOS 16, *)) passkeys = YES;
@@ -80,7 +70,7 @@ static void TsumugiSetFeatures(id<TsumugiPreferences> preferences) {
 	if (!setValue || !createString || !release) return;
 
 	// ManagedMediaSourceEnabled: iPhones got it in iOS 17, and it accepts no format on iOS 16. Sites that find it stop using what works.
-	for (NSString *key in @[TsumugiViewTransitions, TsumugiCamera, TsumugiWebGL, TsumugiCalls, @"ManagedMediaSourceEnabled", TsumugiBlockLayerRehosting, TsumugiOffscreenCanvas, TsumugiOffscreenCanvasInWorkers, TsumugiPasskeys, TsumugiNewPasskeys, TsumugiOpus, TsumugiVorbis, @"UseGPUProcessForMediaEnabled", @"WebRTCPlatformCodecsInGPUProcessEnabled", @"UseGPUProcessForDisplayCapture", @"CaptureVideoInGPUProcessEnabled", @"CaptureAudioInGPUProcessEnabled"]) {
+	for (NSString *key in @[TsumugiViewTransitions, TsumugiCamera, @"ManagedMediaSourceEnabled", TsumugiBlockLayerRehosting, TsumugiOffscreenCanvas, TsumugiOffscreenCanvasInWorkers, TsumugiPasskeys, TsumugiNewPasskeys, TsumugiOpus, TsumugiVorbis, @"UseGPUProcessForMediaEnabled", @"WebRTCPlatformCodecsInGPUProcessEnabled", @"UseGPUProcessForDisplayCapture", @"CaptureVideoInGPUProcessEnabled", @"CaptureAudioInGPUProcessEnabled"]) {
 		BOOL on = TsumugiMustStayOn(key);
 		if (!on && !TsumugiMustStayOff(key)) continue;
 
@@ -111,15 +101,6 @@ static void TsumugiKeepFeatures(Class class) {
 			original(preferences, selector, TsumugiMustStayOn([feature key]) || (enabled && !TsumugiMustStayOff([feature key])), feature);
 		}));
 	}
-
-	SEL selector = @selector(_setWebGLEnabled:);
-	Method method = class_getInstanceMethod(class, selector);
-	if (!method) return;
-
-	void (*original)(id, SEL, BOOL) = (void (*)(id, SEL, BOOL))method_getImplementation(method);
-	method_setImplementation(method, imp_implementationWithBlock(^(id preferences, BOOL enabled) {
-		original(preferences, selector, enabled && !TsumugiUserTurnedOff(TsumugiWebGL));
-	}));
 }
 
 static const struct mach_header_64 *TsumugiHeader(const char *library) {

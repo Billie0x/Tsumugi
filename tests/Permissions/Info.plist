@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>moe.waru.tsumugi.permissions</string>
+<key>CFBundleExecutable</key><string>TsumugiPermissionsTest</string>
+<key>CFBundleName</key><string>Permissions Test</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
+<key>NSCameraUsageDescription</key><string>Shows whether pages can ask for the camera.</string>
+<key>NSMicrophoneUsageDescription</key><string>Shows whether pages can ask for the microphone.</string>
+<key>MinimumOSVersion</key><string>14.0</string>
+<key>UILaunchScreen</key><dict/>
+<key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
+<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+</dict></plist>

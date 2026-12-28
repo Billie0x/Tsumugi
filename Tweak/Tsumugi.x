@@ -32,7 +32,7 @@ static BOOL TsumugiIsInstalledApp(void) {
 	@autoreleasepool {
 		BOOL safari = TsumugiIsSafari();
 		if (!safari && !TsumugiIsInstalledApp()) return;
-		if (!TsumugiIsNeeded() || TsumugiIsBlocked() || !TsumugiHasLibraries()) return;
+		if (!TsumugiIsNeeded() || TsumugiIsBlocked() || !TsumugiHasLibraries() || !TsumugiIsEnabled()) return;
 
 		TsumugiReportPrepare();
 		TsumugiReport(@"start");

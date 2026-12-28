@@ -8,10 +8,15 @@
 
 #import "../../Shared/TsumugiSettings/TsumugiFolder.h"
 
-// The settings live in a file that only root can change, so saving goes through tsumugi-settings.
 NSDictionary<NSString *, id> *TsumugiStoredSettings(void);
 
-// A value of nil goes back to the standard one.
-TsumugiAnswer TsumugiStore(NSString *key, id value);
+// The settings live in a file that only root can change, so saving goes through tsumugi-settings.
+TsumugiAnswer TsumugiStoreSettings(NSDictionary<NSString *, id> *settings);
 
-TsumugiAnswer TsumugiResetStore(void);
+// The websites that have a rule, in alphabetical order.
+NSArray<NSString *> *TsumugiStoredWebsites(void);
+
+// Adds an empty rule or keeps the one that is there.
+TsumugiAnswer TsumugiAddRule(NSString *website);
+
+TsumugiAnswer TsumugiRemoveRule(NSString *website);

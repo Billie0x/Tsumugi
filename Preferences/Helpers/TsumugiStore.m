@@ -8,7 +8,7 @@ static TsumugiAnswer TsumugiWaitFor(pid_t process) {
 	return WIFEXITED(status) ? WEXITSTATUS(status) : TsumugiNotStarted;
 }
 
-static TsumugiAnswer TsumugiSave(NSDictionary<NSString *, id> *settings) {
+TsumugiAnswer TsumugiStoreSettings(NSDictionary<NSString *, id> *settings) {
 	NSData *data = [NSPropertyListSerialization dataWithPropertyList:settings format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
 	NSString *tool = jbroot(@"/usr/libexec/tsumugi-settings");
 	int ends[2];
@@ -43,12 +43,24 @@ NSDictionary<NSString *, id> *TsumugiStoredSettings(void) {
 	return TsumugiReadSettings(TsumugiSettingsFolder());
 }
 
-TsumugiAnswer TsumugiStore(NSString *key, id value) {
-	NSMutableDictionary<NSString *, id> *settings = [TsumugiStoredSettings() mutableCopy];
-	settings[key] = value;
-	return TsumugiSave(settings);
+NSArray<NSString *> *TsumugiStoredWebsites(void) {
+	NSDictionary<NSString *, NSDictionary *> *rules = TsumugiStoredSettings()[TSUMUGI_SETTING_RULES];
+	return [rules.allKeys sortedArrayUsingSelector:@selector(compare:)];
 }
 
-TsumugiAnswer TsumugiResetStore(void) {
-	return TsumugiSave(@{});
+static TsumugiAnswer TsumugiStoreRule(NSString *website, NSDictionary<NSString *, id> *rule) {
+	NSMutableDictionary<NSString *, id> *settings = [TsumugiStoredSettings() mutableCopy];
+	NSMutableDictionary<NSString *, NSDictionary *> *rules = [settings[TSUMUGI_SETTING_RULES] mutableCopy] ?: [NSMutableDictionary dictionary];
+	rules[website] = rule;
+	settings[TSUMUGI_SETTING_RULES] = rules.count ? rules : nil;
+
+	return TsumugiStoreSettings(settings);
+}
+
+TsumugiAnswer TsumugiAddRule(NSString *website) {
+	return TsumugiStoreRule(website, TsumugiStoredSettings()[TSUMUGI_SETTING_RULES][website] ?: @{});
+}
+
+TsumugiAnswer TsumugiRemoveRule(NSString *website) {
+	return TsumugiStoreRule(website, nil);
 }

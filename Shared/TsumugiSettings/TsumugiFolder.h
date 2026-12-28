@@ -11,6 +11,9 @@ BOOL TsumugiIsNeeded(void);
 // Set at install when the jailbreak can't load tweaks into WebKit's GPU process, which iOS 17 draws pages in.
 BOOL TsumugiIsBlocked(void);
 
+// The switch at the top of the settings. Only asked when an app starts, so an app that is open stays the way it is.
+BOOL TsumugiIsEnabled(void);
+
 // Holds the settings.
 NSString *TsumugiSettingsFolder(void);
 

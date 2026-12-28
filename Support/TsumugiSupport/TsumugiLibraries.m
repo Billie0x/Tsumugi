@@ -11,16 +11,6 @@ NSString *TsumugiSiblingPath(NSString *name) {
 	return [directory stringByAppendingPathComponent:name];
 }
 
-NSDictionary<NSString *, id> *TsumugiCurrentSettings(void) {
-	static NSDictionary<NSString *, id> *settings;
-	static dispatch_once_t once;
-	dispatch_once(&once, ^{
-		settings = TsumugiReadSettings(TsumugiSiblingPath(@"").stringByDeletingLastPathComponent);
-	});
-
-	return settings;
-}
-
 static NSString *TsumugiReplacement(const char *path) {
 	NSString *original = @(path);
 	if (![original hasPrefix:@"/System/"]) return nil;
@@ -119,11 +109,11 @@ xpc_connection_t TsumugiCreateHelperConnection(NSString *service) {
 }
 
 // Many attacks on WebKit need the compiler that turns scripts into machine code. WebKit asks this while a page's process starts, and without the compiler that process can't get JIT memory later either.
-// The answer comes from a file only root can change, never from the app that opened the page.
 bool TsumugiDictionaryBool(xpc_object_t dictionary, const char *key) {
-	if (strcmp(key, "disable-jit") || ![NSProcessInfo.processInfo.processName containsString:@"WebContent"]) return xpc_dictionary_get_bool(dictionary, key);
+	if (strcmp(key, "disable-jit") || !TsumugiIsPageProcess()) return xpc_dictionary_get_bool(dictionary, key);
 
-	return !TsumugiSettingText(TsumugiCurrentSettings(), TSUMUGI_SETTING_COMPILER);
+	TsumugiTakePermissions(dictionary);
+	return !(TsumugiOwnPermissions() & TSUMUGI_PERMISSION_COMPILER);
 }
 
 // Selectors the converter gave a slot of their own. The runtime only registers those in __objc_selrefs.
@@ -138,21 +128,6 @@ static void TsumugiRegisterSelectors(const struct mach_header *header, intptr_t 
 	}
 }
 
-// JavaScriptCore takes its options from the environment when it is first used.
-static void TsumugiApplyEngineOptions(void) {
-	NSDictionary<NSString *, id> *settings = TsumugiCurrentSettings();
-	BOOL full = [TsumugiSettingText(settings, TSUMUGI_SETTING_COMPILER) isEqualToString:TSUMUGI_COMPILER_FULL];
-
-	if (!full) {
-		setenv("JSC_useDFGJIT", "false", 1);
-		setenv("JSC_useFTLJIT", "false", 1);
-		setenv("JSC_useRegExpJIT", "false", 1);
-	}
-
-	if (!full || !TsumugiSettingIsOn(settings, TSUMUGI_SETTING_WEBASSEMBLY, NO)) setenv("JSC_useWebAssembly", "false", 1);
-}
-
 __attribute__((constructor)) static void TsumugiLibrariesStart(void) {
-	TsumugiApplyEngineOptions();
 	_dyld_register_func_for_add_image(TsumugiRegisterSelectors);
 }

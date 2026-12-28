@@ -2,53 +2,115 @@
 
 @implementation TsumugiRootListController
 
-- (NSArray *)specifiers {
-	if (_specifiers) return _specifiers;
-
-	NSString *compiler = TsumugiSettingText(TsumugiStoredSettings(), TSUMUGI_SETTING_COMPILER);
-	BOOL full = [compiler isEqualToString:TSUMUGI_COMPILER_FULL];
-	NSString *securityFooter = full ? @"security.footer_full" : compiler ? @"security.footer_basic"
-																		 : @"security.footer";
-
-	PSSpecifier *webAssembly = [self switchWithTitle:TsumugiText(@"security.webassembly") key:TSUMUGI_SETTING_WEBASSEMBLY standard:NO];
-	[webAssembly setProperty:@(full) forKey:@"enabled"];
-
-	NSMutableArray *specifiers = [NSMutableArray array];
-	if (!TsumugiIsNeeded()) [specifiers addObject:[self groupWithTitle:nil footer:TsumugiText(@"general.not_needed")]];
-	else if (TsumugiIsBlocked())
-		[specifiers addObject:[self groupWithTitle:nil footer:TsumugiText(@"general.blocked")]];
-
-	[specifiers addObjectsFromArray:@[
-		[self groupWithTitle:TsumugiText(@"security.title") footer:TsumugiText(securityFooter)],
-		[self linkWithTitle:TsumugiText(@"jit.title") controller:TsumugiCompilerListController.class],
-		webAssembly,
-		[self groupWithTitle:TsumugiText(@"websites.title") footer:TsumugiText(@"general.footer")],
-		[self switchWithTitle:TsumugiText(@"websites.webgl") key:TSUMUGI_SETTING_WEBGL standard:YES],
-		[self switchWithTitle:TsumugiText(@"websites.calls") key:TSUMUGI_SETTING_CALLS standard:YES],
-		[self groupWithTitle:nil footer:nil],
-		[self buttonWithTitle:TsumugiText(@"reset.title") action:@selector(askToReset)],
-	]];
-
-	_specifiers = specifiers;
-	return _specifiers;
-}
-
 - (void)viewDidLoad {
 	[super viewDidLoad];
 	self.title = @"Tsumugi";
 }
 
-- (void)viewWillAppear:(BOOL)animated {
-	[super viewWillAppear:animated];
-	[self reloadSpecifiers];
+- (NSString *)enableFooter {
+	if (!TsumugiIsNeeded()) return TsumugiText(@"enable.not_needed");
+
+	return TsumugiText(TsumugiIsBlocked() ? @"enable.blocked" : @"enable.footer");
+}
+
+- (NSArray<PSSpecifier *> *)rows {
+	NSMutableArray<PSSpecifier *> *rows = [NSMutableArray arrayWithArray:@[
+		[self groupWithTitle:nil footer:[self enableFooter]],
+		[self switchWithTitle:TsumugiText(@"enable.title") key:TSUMUGI_SETTING_ENABLED],
+	]];
+	[rows addObjectsFromArray:self.sharedRows];
+
+	// Without a rule, the button gets the title that the list would have.
+	NSArray<NSString *> *websites = TsumugiStoredWebsites();
+	if (websites.count) [rows addObject:[self groupWithTitle:TsumugiText(@"rules.title") footer:nil]];
+	for (NSString *website in websites)
+		[rows addObject:[self linkToWebsite:website]];
+
+	[rows addObjectsFromArray:@[
+		[self groupWithTitle:websites.count ? nil : TsumugiText(@"rules.title") footer:TsumugiText(@"rules.footer")],
+		[self buttonWithTitle:TsumugiText(@"rules.add") action:@selector(askForWebsite)],
+		[self groupWithTitle:nil footer:nil],
+		[self destructiveButtonWithTitle:TsumugiText(@"reset.title") action:@selector(askToReset)],
+	]];
+
+	return rows;
+}
+
+- (BOOL)isAvailable:(PSSpecifier *)specifier {
+	return [specifier.identifier isEqualToString:TSUMUGI_SETTING_ENABLED] || [super isAvailable:specifier];
+}
+
+- (PSSpecifier *)linkToWebsite:(NSString *)website {
+	PSSpecifier *link = [self rowWithTitle:website type:PSLinkCell set:NULL get:NULL];
+	link.detailControllerClass = TsumugiRuleListController.class;
+	link.identifier = website;
+	[link setProperty:website forKey:@"website"];
+	return link;
+}
+
+- (void)askForWebsite {
+	[self.view endEditing:YES];
+
+	UIAlertController *alert = [UIAlertController alertControllerWithTitle:TsumugiText(@"rules.add") message:TsumugiText(@"rules.add_message") preferredStyle:UIAlertControllerStyleAlert];
+	[alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+		field.placeholder = @"example.com";
+		field.keyboardType = UIKeyboardTypeURL;
+		field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+		field.autocorrectionType = UITextAutocorrectionTypeNo;
+		field.clearButtonMode = UITextFieldViewModeWhileEditing;
+	}];
+
+	__weak UIAlertController *shown = alert;
+	[alert addAction:[UIAlertAction actionWithTitle:TsumugiText(@"common.cancel") style:UIAlertActionStyleCancel handler:nil]];
+	[alert addAction:[UIAlertAction actionWithTitle:TsumugiText(@"rules.add_action") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+		[self addWebsite:shown.textFields.firstObject.text];
+	}]];
+
+	[self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)addWebsite:(NSString *)text {
+	NSString *website = TsumugiWebsiteFromText(text);
+	if (!website) {
+		[self showTitle:TsumugiText(@"rules.wrong_title") message:TsumugiText(@"rules.wrong_message")];
+		return;
+	}
+
+	TsumugiAnswer answer = TsumugiAddRule(website);
+	[self finishWith:answer];
+	if (answer) return;
+
+	TsumugiRuleListController *page = [[TsumugiRuleListController alloc] init];
+	page.specifier = [self linkToWebsite:website];
+	page.rootController = self.rootController;
+	page.parentController = self;
+	[self.navigationController pushViewController:page animated:YES];
+}
+
+- (NSString *)websiteAt:(NSIndexPath *)indexPath {
+	PSSpecifier *specifier = [self specifierAtIndex:[self indexForIndexPath:indexPath]];
+	return [self isAvailable:specifier] ? [specifier propertyForKey:@"website"] : nil;
+}
+
+- (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
+	return [self websiteAt:indexPath] != nil;
+}
+
+- (UITableViewCellEditingStyle)tableView:(UITableView *)tableView editingStyleForRowAtIndexPath:(NSIndexPath *)indexPath {
+	return [self websiteAt:indexPath] ? UITableViewCellEditingStyleDelete : UITableViewCellEditingStyleNone;
+}
+
+- (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)indexPath {
+	NSString *website = [self websiteAt:indexPath];
+	if (style == UITableViewCellEditingStyleDelete && website) [self finishWith:TsumugiRemoveRule(website)];
 }
 
 - (void)askToReset {
-	[self askWithTitle:@"reset.title" message:@"reset.message" action:@"reset.action" cancel:@"common.cancel" then:^{
-		TsumugiAnswer answer = TsumugiResetStore();
-		if (answer) [self showFailure:answer];
-		else
-			[self reloadSpecifiers];
+	// A text that is still being changed would be saved after the reset.
+	[self.view endEditing:YES];
+
+	[self askWithTitle:TsumugiText(@"reset.title") message:TsumugiText(@"reset.message") action:TsumugiText(@"reset.action") then:^{
+		[self finishWith:TsumugiStoreSettings(@{})];
 	}];
 }
 

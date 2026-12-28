@@ -2,10 +2,11 @@
 # usage: support.sh   builds our own libraries: TsumugiSupport for both library sets, in debug and release, and TsumugiOld, which holds what iOS 14 and 15 lack
 set -euo pipefail
 cd "$(dirname "$0")/.."
+headers=${THEOS:?set THEOS to the Theos folder}/vendor/include
 sdk=$(xcrun -sdk iphoneos --show-sdk-path)
 warnings=(-Wall -Wextra -Wno-unused-parameter '-Wno-#warnings')
-missing=(-Wl,-U,_cccurve25519 -Wl,-U,_cced25519_make_key_pair -Wl,-U,_cced25519_make_pub -Wl,-U,_cced25519_sign -Wl,-U,_cced25519_verify -Wl,-U,_dyld_program_sdk_at_least -Wl,-U,_dyld_get_program_sdk_version -Wl,-U,_xpc_connection_get_pid -Wl,-U,_xpc_connection_set_bootstrap -Wl,-U,__CFBundleSetupXPCBootstrap)
-frameworks=(-framework Foundation -framework CoreFoundation -framework CoreVideo -framework QuartzCore -framework UIKit)
+missing=(-Wl,-U,_cccurve25519 -Wl,-U,_cced25519_make_key_pair -Wl,-U,_cced25519_make_pub -Wl,-U,_cced25519_sign -Wl,-U,_cced25519_verify -Wl,-U,_dyld_program_sdk_at_least -Wl,-U,_dyld_get_program_sdk_version -Wl,-U,_xpc_connection_get_pid -Wl,-U,_xpc_connection_set_bootstrap -Wl,-U,__CFBundleSetupXPCBootstrap -Wl,-U,_MGGetSInt32Answer)
+frameworks=(-framework Foundation -framework CFNetwork -framework CoreFoundation -framework CoreVideo -framework QuartzCore -framework UIKit)
 
 support() {
     local system=$1 arch=$2 variant=$3 objects target flags
@@ -14,7 +15,7 @@ support() {
     objects=$(mktemp -d)
 
     xcrun clang++ "${flags[@]}" -fno-exceptions -Wno-implicit-exception-spec-mismatch -c Support/TsumugiSupport/TsumugiSupport.cpp -o "$objects/Support.o"
-    for file in Support/TsumugiSupport/*.m Shared/TsumugiSettings/TsumugiSettings.m; do xcrun clang "${flags[@]}" -fobjc-arc -c "$file" -o "$objects/$(basename "$file" .m).o"; done
+    for file in Support/TsumugiSupport/*.m Shared/TsumugiDevice/*.m Shared/TsumugiSettings/Tsumugi{Settings,Rules,Identity}.m; do xcrun clang "${flags[@]}" -idirafter "$headers" -fobjc-arc -c "$file" -o "$objects/$(basename "$file" .m).o"; done
 
     mkdir -p build/support/$system/$variant
     xcrun clang++ -dynamiclib "${target[@]}" "$objects"/*.o "${frameworks[@]}" "${missing[@]}" -Wl,-sectcreate,__TEXT,__shaders,Inputs/shaders/angle.metallib -install_name @loader_path/TsumugiSupport.dylib -o build/support/$system/$variant/$arch.dylib

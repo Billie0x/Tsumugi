@@ -10,6 +10,10 @@ BOOL TsumugiIsBlocked(void) {
 	return NO;
 }
 
+BOOL TsumugiIsEnabled(void) {
+	return TsumugiSettingIsOn(TsumugiReadSettings(TsumugiSettingsFolder()), TSUMUGI_SETTING_ENABLED);
+}
+
 NSString *TsumugiSettingsFolder(void) {
 	return jbroot(@TSUMUGI_FOLDER);
 }

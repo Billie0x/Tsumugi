@@ -1,0 +1,63 @@
+<!doctype html><meta name="viewport" content="width=device-width"><title>Storage</title><body style="font:15px -apple-system;padding:20px"><h1>Storage</h1><pre id="out" style="white-space:pre-wrap"></pre><script type="module">
+// Each kind of storage keeps a list of the runs it has seen. Open the page with "?run=1", switch Tsumugi off, open it with "?run=2" and so on: a list that lacks a run lost it. "&look" only reads and "&clear" removes everything.
+const query = new URLSearchParams(location.search), run = query.get("run") ?? "0", pause = time => new Promise(done => setTimeout(done, time));
+const say = text => { out.textContent += text + "\n"; return fetch("/report", { method: "POST", body: text }); };
+const answer = request => new Promise((done, fail) => { request.onsuccess = () => done(request.result); request.onerror = () => fail(request.error); });
+
+const kinds = {
+	cookie: {
+		read: () => document.cookie.match(/(?:^|; )runs=([^;]*)/)?.[1],
+		write: value => { document.cookie = `runs=${value}; max-age=2592000; path=/`; },
+	},
+	"local storage": {
+		read: () => localStorage.runs,
+		write: value => { localStorage.runs = value; },
+	},
+	IndexedDB: {
+		async open() {
+			const request = indexedDB.open("runs", 1);
+			request.onupgradeneeded = () => request.result.createObjectStore("all");
+			return (await answer(request)).transaction("all", "readwrite").objectStore("all");
+		},
+		async read() { return answer((await this.open()).get("runs")); },
+		async write(value) { await answer((await this.open()).put(value, "runs")); },
+	},
+	"cache storage": {
+		read: async () => (await (await caches.open("runs")).match("/runs"))?.text(),
+		write: async value => (await caches.open("runs")).put("/runs", new Response(value)),
+	},
+	"private files": {
+		async read() { return (await (await (await navigator.storage.getDirectory()).getFileHandle("runs")).getFile()).text(); },
+		// Only workers can write there before iOS 26.
+		write: value => new Promise((done, fail) => {
+			const worker = new Worker(URL.createObjectURL(new Blob([`onmessage = async event => { try { const file = await (await (await navigator.storage.getDirectory()).getFileHandle("runs", { create: true })).createSyncAccessHandle(); await file.truncate(0); await file.write(new TextEncoder().encode(event.data), { at: 0 }); await file.flush(); await file.close(); postMessage(""); } catch (error) { postMessage(String(error)); } }`])));
+			worker.onmessage = event => event.data ? fail(event.data) : done();
+			worker.postMessage(value);
+		}),
+	},
+};
+
+if (query.has("clear")) {
+	document.cookie = "runs=; max-age=0; path=/";
+	localStorage.clear();
+	await answer(indexedDB.deleteDatabase("runs"));
+	await caches.delete("runs");
+	await (await navigator.storage.getDirectory()).removeEntry("runs").catch(() => {});
+}
+
+await say(`run ${run}: ${navigator.userAgent.match(/Version\/\S+/)?.[0]}, WebKit ${"popover" in HTMLElement.prototype ? "of iOS 17" : "of this iOS"}`);
+for (const [name, kind] of Object.entries(kinds)) {
+	const work = async () => {
+		const before = await Promise.resolve().then(() => kind.read()).catch(error => error.name === "NotFoundError" ? undefined : Promise.reject(error));
+		if (query.has("look")) return `had ${before ?? "nothing"}`;
+
+		await kind.write([before, run].filter(Boolean).join("-"));
+		return `had ${before ?? "nothing"}, now ${await kind.read()}`;
+	};
+	await say(`${name}: ${await Promise.race([work().catch(error => `failed, ${error}`), pause(5000).then(() => "no answer")])}`);
+}
+
+const known = await navigator.serviceWorker?.getRegistration();
+await say(`service worker: ${known ? "still there" : "none"}`);
+await say("finished");
+</script>
