@@ -48,7 +48,6 @@ CVE-2025-14174 (303614) has been used in attacks. Apple published the fix for 29
 | 314398 |  | ANGLE | Not in Apple's notes |
 | 314528 | CVE-2026-43705 | WebCore | Processing maliciously crafted web content may lead to memory corruption |
 | 314806 | CVE-2026-43713 | WebCore | Visiting a website may leak sensitive data |
-| 315004 | CVE-2026-43701 | WebCore | A malicious website may be able to process restricted web content outside the sandbox |
 | 315121 | CVE-2026-64753 | WebCore | Processing maliciously crafted web content may disclose sensitive user information |
 | 315161 | CVE-2026-43742 | WebCore | Processing maliciously crafted web content may lead to an unexpected process crash |
 | 316816 | CVE-2026-43804 | WebCore | Visiting a website may lead to an app denial-of-service |
@@ -137,6 +136,14 @@ A web page can't get to the faulty code in Tsumugi.
 | 323079 | CVE-2026-112620, CVE-2026-112622, CVE-2026-113909, CVE-2026-86973, CVE-2026-86980 | WebRTC | Processing maliciously crafted web content may lead to an unexpected process crash |
 | 323148 | CVE-2026-112680 | WebGPU | Processing maliciously crafted web content may result in the disclosure of process memory |
 | 327266 | CVE-2026-145405 | WebGPU | Processing maliciously crafted web content may lead to an unexpected process crash |
+
+## Taken back by WebKit
+
+Apple's fix for this bug stopped websites from opening Wallet passes, calendar files and contact cards. WebKit [removed it again](https://github.com/WebKit/WebKit/commit/2077ff8b9089) and wrote that it didn't add security, so Tsumugi leaves it out too.
+
+| Bug | CVE | Part | Apple's text |
+| --- | --- | --- | --- |
+| 315004 | CVE-2026-43701 | WebCore | A malicious website may be able to process restricted web content outside the sandbox |
 
 ## Still open
 

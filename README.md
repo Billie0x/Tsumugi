@@ -28,7 +28,7 @@ It runs on iOS 14.0 through 17.6, on rootful, rootless and roothide jailbreaks. 
 - Leaves an app alone until it first opens a web view.
 - Leaves app extensions, Apple's other apps and your package manager on iOS's own WebKit.
 - Keeps the JavaScript JIT off, because attackers use it more than any other part of WebKit. You can turn it on in the settings.
-- Fixes 59 known bugs outside the JavaScript engine that iOS 17.7 never got fixes for. [Security](docs/security.md) says what is still open.
+- Fixes 58 known bugs outside the JavaScript engine that iOS 17.7 never got fixes for. [Security](docs/security.md) says what is still open.
 - Lets you turn WebAssembly, WebGL, voice calls and video calls on or off in Settings > Tsumugi. A switch at the top turns Tsumugi itself off.
 - Has rules for single websites, so you can turn the JIT on only where you need it.
 - Lets you change the user agent, platform and vendor that websites are told.
