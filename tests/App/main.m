@@ -6,6 +6,11 @@ static NSString *TsumugiTestPage(void) {
 	return [NSString stringWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"page" ofType:@"html"] encoding:NSUTF8StringEncoding error:nil];
 }
 
+static NSString *TsumugiTestAddresses(void) {
+	NSString *folder = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+	return [NSString stringWithContentsOfFile:[folder stringByAppendingPathComponent:@"urls.txt"] encoding:NSUTF8StringEncoding error:nil];
+}
+
 // Stands for what apps do with WebKit's classes: extend them, add to them and look them up by name.
 @interface TsumugiTestView : WKWebView
 @property (nonatomic, copy) NSString *note;
@@ -76,6 +81,8 @@ static NSString *TsumugiTestPage(void) {
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
 	WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
 	configuration.dataDetectorTypes = WKDataDetectorTypeAll;
+	configuration.allowsInlineMediaPlayback = YES;
+	configuration.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
 	[configuration.userContentController addScriptMessageHandler:self name:@"report"];
 	NSString *watch = @"addEventListener('error', e => webkit.messageHandlers.report.postMessage('error: ' + e.message + ' ' + e.filename + ':' + e.lineno));"
 					   "addEventListener('unhandledrejection', e => webkit.messageHandlers.report.postMessage('rejection: ' + e.reason));"
@@ -140,9 +147,38 @@ static NSString *TsumugiTestPage(void) {
 	}];
 }
 
+// Out of its window, the page draws the picture itself, as for the tab Safari leaves.
+- (void)takeHiddenSnapshot {
+	WKWebView *webView = self.webView;
+	UIView *superview = webView.superview;
+	[webView removeFromSuperview];
+
+	// Before the page hears that it isn't shown any more, which would stop its timers.
+	WKSnapshotConfiguration *configuration = [WKSnapshotConfiguration new];
+	configuration.afterScreenUpdates = NO;
+
+	CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
+	[webView takeSnapshotWithConfiguration:configuration completionHandler:^(UIImage *image, NSError *error) {
+		[self record:[NSString stringWithFormat:@"snapshot %@ after %.2f s, %@", image ? NSStringFromCGSize(image.size) : error, CFAbsoluteTimeGetCurrent() - start, webView.URL]];
+		NSString *folder = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+		NSString *name = [webView.URL.lastPathComponent stringByAppendingPathExtension:@"png"];
+		[UIImagePNGRepresentation(image) writeToFile:[folder stringByAppendingPathComponent:name] atomically:YES];
+		[superview addSubview:webView];
+	}];
+}
+
+// The page draws itself here too, and stays on screen meanwhile.
+- (void)takePDF {
+	NSURL *url = self.webView.URL;
+	CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
+	[self.webView createPDFWithConfiguration:nil completionHandler:^(NSData *data, NSError *error) {
+		[self record:[NSString stringWithFormat:@"pdf %@ after %.2f s, %@", data ? @(data.length) : error, CFAbsoluteTimeGetCurrent() - start, url]];
+	}];
+}
+
 - (void)openNext {
 	static NSUInteger next;
-	NSArray<NSString *> *addresses = [[NSUserDefaults.standardUserDefaults stringForKey:@"urls"] componentsSeparatedByString:@","] ?: @[@"https://github.com/WebKit/WebKit", @"https://chatgpt.com/", @"safari https://github.com/WebKit/WebKit"];
+	NSArray<NSString *> *addresses = [(TsumugiTestAddresses() ?: [NSUserDefaults.standardUserDefaults stringForKey:@"urls"]) componentsSeparatedByString:@","] ?: @[@"https://github.com/WebKit/WebKit", @"https://chatgpt.com/", @"safari https://github.com/WebKit/WebKit"];
 	if (next == addresses.count) return;
 
 	NSString *address = addresses[next++];
@@ -150,6 +186,20 @@ static NSString *TsumugiTestPage(void) {
 	if ([address hasPrefix:@"safari "]) {
 		NSURL *url = [NSURL URLWithString:[address substringFromIndex:7]];
 		[self.window.rootViewController presentViewController:[[SFSafariViewController alloc] initWithURL:url] animated:YES completion:nil];
+		return;
+	}
+
+	if ([address hasPrefix:@"snapshot "]) {
+		[self.webView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:[address substringFromIndex:9]]]];
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self takeHiddenSnapshot]; });
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self openNext]; });
+		return;
+	}
+
+	if ([address hasPrefix:@"pdf "]) {
+		[self.webView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:[address substringFromIndex:4]]]];
+		for (NSUInteger count = 0; count < 10; count++) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (2000 + count * 330) * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [self takePDF]; });
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self openNext]; });
 		return;
 	}
 

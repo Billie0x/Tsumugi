@@ -42,3 +42,4 @@ __ZZN6WebKitL13settingsCountEvE5count
 # our own table: gestures that apps forced for a script, with the activation each window had before
 __ZGVZN7WebCoreL17forcedActivationsEvE11activations
 __ZZN7WebCoreL17forcedActivationsEvE11activations
+__ZN7WebCoreL19videoIsBeingPaintedE
