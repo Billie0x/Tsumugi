@@ -32,6 +32,7 @@ for system in 14 16; do
     wait
 done
 
+python3 scripts/converter/code_segment_check.py build/universal/*/*.dylib
 for file in build/universal/*/*.dylib; do
     ! otool -l "$file" | /usr/bin/grep -q "sectname __swift5_" || { echo "$file still shows its Swift records"; exit 1; }
 done

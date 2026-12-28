@@ -1,5 +1,5 @@
 #!/bin/bash
-# usage: [VARIANT=debug] package.sh [rootful|rootless|roothide]...   builds packages into packages/, all three unless named, and checks each one. Needs build/universal from libraries.sh.
+# usage: [VARIANT=debug] [COMPRESSION=gzip THEOS_PLATFORM_DEB_COMPRESSION_LEVEL=1] package.sh [rootful|rootless|roothide]...   builds packages into packages/, all three unless named, and checks each one. Needs build/universal from libraries.sh.
 # Theos keeps every scheme's objects in one folder, so each is built in a copy of its own.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -18,13 +18,16 @@ build() {
     ln -s "$root/build/universal" "$copy/build/universal"
     ln -s "$root/build/support" "$copy/build/support"
 
-    make -C "$copy" package $final THEOS_PACKAGE_SCHEME=${scheme#rootful} _THEOS_PLATFORM_DPKG_DEB_COMPRESSION=xz > "$log" 2>&1 || { echo "$scheme: failed"; tail -20 "$log"; return 1; }
+    make -C "$copy" package $final THEOS_PACKAGE_SCHEME=${scheme#rootful} _THEOS_PLATFORM_DPKG_DEB_COMPRESSION=${COMPRESSION:-xz} > "$log" 2>&1 || { echo "$scheme: failed"; tail -20 "$log"; return 1; }
     ! /usr/bin/grep -i "warning" "$log" || { echo "$scheme: has warnings"; return 1; }
 
     deb=$(ls "$copy"/packages/*.deb)
     files=$work/$scheme-files
-    dpkg-deb -x "$deb" "$files"
+    dpkg-deb -x "$deb" "$files" || { echo "$scheme: can't be unpacked"; return 1; }
     [ $scheme = roothide ] || ! /usr/bin/grep -rla libroothide "$files" || { echo "$scheme: links libroothide"; return 1; }
+
+    # Every library and program, not only WebKit's: a second segment with code crashes chips since the A12.
+    find "$files" -type f -exec sh -c 'file -b "$1" | grep -q Mach-O' _ {} \; -print0 | xargs -0 python3 scripts/converter/code_segment_check.py || { echo "$scheme: has code that can't run"; return 1; }
 
     own=$(find "$files" -name 'Tsumugi.dylib' -o -name 'TsumugiHelper.dylib' -o -name 'TsumugiSupport.dylib' -o -name TsumugiPreferences -type f -o -name tsumugi-settings -o -name tsumugi-check)
     [ "$(echo "$own" | wc -l)" -eq 7 ] || { echo "$scheme: parts missing"; return 1; }
@@ -35,6 +38,7 @@ build() {
     # dpkg sorts 1.0.0~rc.1 before 1.0.0, but GitHub changes a ~ in the name of an uploaded file.
     name=$(basename "$deb" | tr '~' -)
     mv "$deb" "packages/$name"
+    rm -rf "$copy" "$files"
     echo "$scheme: packages/$name $(du -h "packages/$name" | cut -f1)"
 }
 
