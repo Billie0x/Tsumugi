@@ -205,6 +205,6 @@ Apple hasn't published the fixes for these 52, or they can't be found under the 
 
 ## The JavaScript engine
 
-The engine is Apple's own from iOS 17.7, without later fixes. Apple's notes have 83 bugs with a public fix in the engine and the base library it shares with the rest of WebKit. 35 of them are open in Tsumugi. Going by the source, 35 aren't in iOS 17.7 and 11 are in features that are off. The other two, 313857 and 323097, needed a change in WebCore and are in the first table.
+Apple's notes have 83 bugs with a public fix in the engine and the base library it shares with the rest of WebKit. Going by the source, 35 aren't in iOS 17.7 and 11 are in features that are off. Another 35 are fixed in Tsumugi's [own engine](../engine/fixes.md). The last two, 313857 and 323097, needed a change in WebCore and are in the first table.
 
-On A12 and newer, 11 more are open. Apple fixed those in iPadOS 17.7.3 to 17.7.9.
+A package made with `ENGINE=apple` has Apple's engine from iOS 17.7. There those 35 are open, and 11 more on A12 and newer that Apple fixed in iPadOS 17.7.3 to 17.7.9.

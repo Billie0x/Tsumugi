@@ -28,7 +28,7 @@ It runs on iOS 14.0 through 17.6, on rootful, rootless and roothide jailbreaks. 
 - Loads its WebKit into an app only when the app first opens a web view.
 - Leaves app extensions, Apple's other apps and your package manager on iOS's own WebKit.
 - Keeps the JavaScript JIT off, because attackers use it more than any other part of WebKit. You can turn it on in the settings.
-- Fixes 58 known bugs outside the JavaScript engine that iOS 17.7 never got fixes for. [Security](docs/security.md) says what is still open.
+- Fixes 93 known bugs that iOS 17.7 never got fixes for, 35 of them in the JavaScript engine. [Security](docs/security.md) says what is still open.
 - Lets you turn WebAssembly, WebGL, voice calls and video calls on or off in Settings > Tsumugi. A switch at the top turns Tsumugi itself off.
 - Has rules for single websites, so you can turn the JIT on only where you need it.
 - Lets you change the user agent, platform and vendor that websites are told.
@@ -47,7 +47,7 @@ The JIT turns a page's scripts into machine code while the page runs. With it of
 
 - **Off** is the default.
 - **Basic** turns on the simplest compiler only. It is faster than off, and it leaves out the parts that attackers have used most.
-- **Full** is as fast as iOS's own WebKit. Its known bugs were fixed only in later iOS versions, so any website you open could use them. WebAssembly needs this choice and has a switch of its own.
+- **Full** is as fast as iOS's own WebKit. It has many later fixes, but attackers use this part of WebKit more than any other. WebAssembly needs this choice and has a switch of its own.
 
 If only a few websites need the JIT, leave it off and add a rule for each of them under Website rules in Settings > Tsumugi. Ads and everything else inside those pages get it too. A rule can only turn something on for pages with https.
 

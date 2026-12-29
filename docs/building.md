@@ -10,7 +10,7 @@ You need [this fork of Theos](https://github.com/waruhachi/theos), which has Roo
 
 Set `THEOS` to the folder of that Theos, then run:
 
-    scripts/libraries.sh        # converts the libraries and adds the fixes
+    scripts/libraries.sh        # converts the libraries, adds the fixes and builds the JavaScript engine
     scripts/test-first-use.sh   # checks the switching code on this Mac
     scripts/test-rules.sh       # checks the settings and the website rules on this Mac
     scripts/package.sh          # builds and checks all three packages
@@ -18,6 +18,8 @@ Set `THEOS` to the folder of that Theos, then run:
 `make` on its own compiles Tsumugi's own code without those files, but it can't make a package.
 
 The first run downloads the parts of WebKit's source that the fixes need and compiles them with Xcode. That needs about 5 GB of free space in `build/fixes`. [scripts/fixes](../scripts/fixes) explains how they get into Apple's libraries.
+
+The JavaScript engine is built from the public source as well, in `build/engine`, and needs another 2 GB. [scripts/engine](../scripts/engine) has the details. `ENGINE=apple scripts/libraries.sh join` goes back to Apple's engine.
 
 `scripts/test-app.sh Permissions` and `tests/Permissions/run.py` check on a device that a page never gets a process that may do more than its website.
 
