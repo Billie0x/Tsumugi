@@ -44,8 +44,7 @@ CVE-2025-14174 (303614) has been used in attacks. Apple published the fix for 29
 | 313691 | CVE-2026-43727 | WebCore | Processing maliciously crafted web content may lead to an unexpected Safari crash |
 | 313857 | CVE-2026-43726 | WebCore | Processing maliciously crafted web content may lead to an unexpected process crash |
 | 313935 | CVE-2026-43674, CVE-2026-64718, CVE-2026-84617, CVE-2026-84636, CVE-2026-86953, CVE-2026-86957 | WebCore | Processing maliciously crafted web content may lead to an unexpected Safari crash |
-| 314398 |  | ANGLE | Not in Apple's notes |
-| 314398 |  | ANGLE | Not in Apple's notes |
+| 314398 | CVE-2026-43709 | ANGLE | Processing maliciously crafted web content may lead to an unexpected process crash |
 | 314528 | CVE-2026-43705 | WebCore | Processing maliciously crafted web content may lead to memory corruption |
 | 314806 | CVE-2026-43713 | WebCore | Visiting a website may leak sensitive data |
 | 315121 | CVE-2026-64753 | WebCore | Processing maliciously crafted web content may disclose sensitive user information |
