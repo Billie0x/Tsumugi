@@ -1,0 +1,59 @@
+diff --git a/Source/JavaScriptCore/llint/LowLevelInterpreter.cpp b/Source/JavaScriptCore/llint/LowLevelInterpreter.cpp
+index 0dd8fbb..29c0f84 100644
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter.cpp
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter.cpp
+@@ -26,6 +26,7 @@
+ #include "config.h"
+ #include "LowLevelInterpreter.h"
+ 
++#include "JITOperationValidation.h"
+ #include "LLIntOfflineAsmConfig.h"
+ #include <wtf/InlineASM.h>
+ 
+@@ -633,6 +634,24 @@ DEBUGGER_ANNOTATION_MARKER(before_llint_asm)
+ // for the interpreter, as compiled from LowLevelInterpreter.asm.
+ #include "LLIntAssembly.h"
+ 
++#if ENABLE(JIT_CAGE)
++TSUMUGI_JIT_CAGE_LLINT_CHECKED(llint_function_for_call_prologue);
++TSUMUGI_JIT_CAGE_LLINT_CHECKED(llint_function_for_construct_prologue);
++TSUMUGI_JIT_CAGE_LLINT_CHECKED(llint_function_for_call_arity_check);
++TSUMUGI_JIT_CAGE_LLINT_CHECKED(llint_function_for_construct_arity_check);
++TSUMUGI_JIT_CAGE_LLINT_CHECKED(llint_eval_prologue);
++TSUMUGI_JIT_CAGE_LLINT_CHECKED(llint_program_prologue);
++TSUMUGI_JIT_CAGE_LLINT_CHECKED(llint_module_program_prologue);
++TSUMUGI_JIT_CAGE_LLINT_CHECKED(wasm_function_prologue);
++TSUMUGI_JIT_CAGE_LLINT_CHECKED(wasm_function_prologue_simd);
++TSUMUGI_JIT_CAGE_LLINT_JUMP(llint_throw_during_call_trampoline);
++TSUMUGI_JIT_CAGE_LLINT_JUMP(llint_handle_uncaught_exception);
++TSUMUGI_JIT_CAGE_LLINT_JUMP(checkpoint_osr_exit_trampoline);
++TSUMUGI_JIT_CAGE_LLINT_JUMP(checkpoint_osr_exit_from_inlined_call_trampoline);
++TSUMUGI_JIT_CAGE_LLINT_JUMP(normal_osr_exit_trampoline);
++TSUMUGI_JIT_CAGE_LLINT_JUMP(fuzzer_return_early_from_loop_hint);
++#endif
++
+ DEBUGGER_ANNOTATION_MARKER(after_llint_asm)
+ 
+ #endif // ENABLE(C_LOOP)
+diff --git a/Source/WTF/wtf/PlatformEnable.h b/Source/WTF/wtf/PlatformEnable.h
+index c419320..e5d0058 100644
+--- a/Source/WTF/wtf/PlatformEnable.h
++++ b/Source/WTF/wtf/PlatformEnable.h
+@@ -908,7 +908,7 @@
+ #define ENABLE_GC_VALIDATION 1
+ #endif
+ 
+-#if OS(DARWIN) && ENABLE(JIT) && USE(APPLE_INTERNAL_SDK) && CPU(ARM64E) && HAVE(JIT_CAGE) && !PLATFORM(MAC)
++#if OS(DARWIN) && ENABLE(JIT) && CPU(ARM64E) && !PLATFORM(MAC)
+ #define ENABLE_JIT_CAGE 1
+ #endif
+ 
+@@ -916,7 +916,7 @@
+ #define ENABLE_JIT_OPERATION_VALIDATION 1
+ #endif
+ 
+-#if USE(APPLE_INTERNAL_SDK) && ENABLE(DISASSEMBLER) && CPU(ARM64E) && HAVE(DLADDR)
++#if ENABLE(DISASSEMBLER) && CPU(ARM64E) && HAVE(DLADDR)
+ #define ENABLE_JIT_OPERATION_DISASSEMBLY 1
+ #endif
+ 
