@@ -16,7 +16,7 @@ if [ $variant = release ]; then
 fi
 
 build() {
-    local scheme=$1 copy=$work/$1 log=build/package-$1-$variant.log final= deb files own name
+    local scheme=$1 copy=$work/$1 log=build/package-$1-$variant.log final= deb blocks files own name
     [ $variant = release ] && final=FINALPACKAGE=1
     mkdir -p "$copy/build"
     cp -Rc Makefile Tweak Helper Shared Support SettingsTool CheckTool Preferences layout "$copy/"
@@ -28,6 +28,12 @@ build() {
     ! /usr/bin/grep -i "warning" "$log" || { echo "$scheme: has warnings"; return 1; }
 
     deb=$(ls "$copy"/packages/*.deb)
+    if [ "${COMPRESSION:-xz}" = xz ]; then
+        ar p "$deb" data.tar.xz > "$copy/data.tar.xz"
+        blocks=$(xz --robot --list "$copy/data.tar.xz" | awk '$1 == "file" { print $3 }')
+        [ "$blocks" = 1 ] || { echo "$scheme: packed in ${blocks:-0} blocks, so installing it takes too much memory"; return 1; }
+    fi
+
     files=$work/$scheme-files
     dpkg-deb -x "$deb" "$files" || { echo "$scheme: can't be unpacked"; return 1; }
     [ $scheme = roothide ] || ! /usr/bin/grep -rla libroothide "$files" || { echo "$scheme: links libroothide"; return 1; }
