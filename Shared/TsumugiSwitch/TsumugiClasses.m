@@ -45,6 +45,15 @@ void TsumugiSetSuperclass(struct TsumugiClass *class, void *superclass) {
 	TsumugiWrite(&class->superclass, value);
 }
 
+// The runtime has already gone through the old parents, so the new one still needs its +initialize.
+void TsumugiMoveSubclass(Class class, Class superclass) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	class_setSuperclass(class, superclass);
+#pragma clang diagnostic pop
+	class_getMethodImplementation(superclass, @selector(self));
+}
+
 // A class that isn't in use yet only needs its parent changed; the runtime lays it out on first use.
 // One that was laid out on a stand-in from TsumugiFirstUse.m has room for ours, so it can still move.
 static void TsumugiSwitchSubclasses(const TsumugiHeader *header) {
@@ -61,11 +70,7 @@ static void TsumugiSwitchSubclasses(const TsumugiHeader *header) {
 			TsumugiSetSuperclass(class, superclass);
 			TsumugiSetSuperclass(metaclass, (void *)TsumugiMapped(metaclass->superclass));
 		} else if (class_getInstanceSize((__bridge Class)TsumugiStrip(class->superclass)) >= class_getInstanceSize((__bridge Class)superclass)) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-			class_setSuperclass((__bridge Class)(void *)class, (__bridge Class)superclass);
-#pragma clang diagnostic pop
-			class_getMethodImplementation((__bridge Class)superclass, @selector(self));
+			TsumugiMoveSubclass((__bridge Class)(void *)class, (__bridge Class)superclass);
 		} else {
 			TsumugiReport(@"%s is already in use, not switched", class_getName((__bridge Class)(void *)class));
 			continue;

@@ -62,3 +62,9 @@ static BOOL initialized;
 }
 
 @end
+
+#define TSUMUGI_RACED_IMPLEMENTATION(name) \
+	@implementation name \
+	@end
+
+TSUMUGI_RACED(TSUMUGI_RACED_IMPLEMENTATION)

@@ -2,6 +2,7 @@
 # usage: test-first-use.sh   checks on this Mac that nothing is loaded before a class is first used, and that everything is switched after that
 set -euo pipefail
 cd "$(dirname "$0")/.."
+mkdir -p build
 work=$(mktemp -d "$PWD/build/first-use.XXXXXX")
 mkdir "$work/lib"
 trap 'rm -rf "$work"' EXIT
@@ -18,6 +19,8 @@ xcrun clang "${flags[@]}" -fobjc-arc -dynamiclib tests/FirstUse/TsumugiTestApp.m
 xcrun clang "${flags[@]}" -fobjc-arc -dynamiclib tests/FirstUse/TsumugiTestLate.m "$work/lib/WebKit" -o "$work/Late"
 xcrun clang "${flags[@]}" -fobjc-arc -dynamiclib tests/FirstUse/TsumugiTestEarly.m "$work/lib/WebKit" -o "$work/Early"
 xcrun clang "${flags[@]}" -fobjc-arc -dynamiclib tests/FirstUse/TsumugiTestLoads.m "$work/Early" "$work/lib/WebKit" -o "$work/Loads"
+for index in {0..7}; do xcrun clang "${flags[@]}" -fobjc-arc -dynamiclib -DRACED=WKRaced$index -DRACER=TsumugiTestRacer$index tests/FirstUse/TsumugiTestRacer.m "$work/lib/WebKit" -o "$work/Racer$index" & done
+wait
 xcrun clang "${flags[@]}" -fobjc-arc tests/FirstUse/main.m "$work"/*.o -lsandbox -o "$work/test"
 
 status=0
@@ -35,4 +38,5 @@ done
 run "at once" subclass
 run loading category
 run pages shared
+for round in {1..10}; do run racing 8; done
 exit $status

@@ -3,6 +3,7 @@
 // usage: test FOLDER ORDER MODE   ORDER is when the app's code arrives: "linked" is before the tweak starts, "after" is after it, and with "late" the framework comes along with it.
 // "at once" is "late" without giving the main thread a turn first.
 // ORDER "loading" checks that a category's +load still runs when something else used the framework before it.
+// ORDER "racing" checks that classes from libraries that other threads load during the switch end up on the new framework too. MODE is the number of libraries.
 // ORDER "pages" only checks that writing to a page of the shared cache leaves it writable for the libraries that share it.
 static BOOL loaded;
 
@@ -62,6 +63,34 @@ static int TsumugiCheckLoading(NSString *folder) {
 	return !passed;
 }
 
+// They arrive one after another, so that some do at every point of the switch.
+static void TsumugiStartRacers(NSString *folder, NSInteger count, dispatch_group_t group) {
+	for (NSInteger index = 0; index < count; index++) dispatch_group_async(group, dispatch_get_global_queue(0, 0), ^{
+		NSString *name = [NSString stringWithFormat:@"Racer%ld", index];
+		usleep((useconds_t)index * 100);
+		dlopen([folder.stringByDeletingLastPathComponent stringByAppendingPathComponent:name].fileSystemRepresentation, RTLD_NOW);
+	});
+}
+
+static int TsumugiCheckRacers(NSInteger count, dispatch_group_t group) {
+	[objc_getClass("WKView") new];
+	dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+
+	NSInteger right = 0;
+	for (NSInteger index = 0; index < count; index++) {
+		Class racer = NSClassFromString([NSString stringWithFormat:@"TsumugiTestRacer%ld", index]);
+		@try {
+			if ([[(WKView *)[racer new] edition] isEqual:@"new"]) right++;
+		}
+		@catch (NSException *exception) {
+			printf("FAIL %s\n", exception.reason.UTF8String);
+		}
+	}
+
+	printf("%s %ld of %ld classes are on the new one\n", right == count ? "ok  " : "FAIL", right, count);
+	return right != count;
+}
+
 int main(int argc, char **argv) {
 	@autoreleasepool {
 		NSString *folder = @(argv[1]);
@@ -73,15 +102,18 @@ int main(int argc, char **argv) {
 		NSString *app = [folder.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"App"];
 		BOOL missing = [mode isEqual:@"missing"];
 
-		if ([order isEqual:@"linked"]) dlopen(app.fileSystemRepresentation, RTLD_NOW);
+		if ([@[@"linked", @"racing"] containsObject:order]) dlopen(app.fileSystemRepresentation, RTLD_NOW);
 		if ([@[@"after", @"loading"] containsObject:order]) dlopen(framework.fileSystemRepresentation, RTLD_NOW);
 
+		dispatch_group_t racers = dispatch_group_create();
 		TsumugiWaitForFirstUse(framework, ^BOOL {
 			loaded = YES;
+			if ([order isEqual:@"racing"]) TsumugiStartRacers(folder, mode.integerValue, racers);
 			return TsumugiPrepareClasses(missing ? "/nowhere" : folder.fileSystemRepresentation, @[framework]);
 		});
 
 		if ([order isEqual:@"loading"]) return TsumugiCheckLoading(folder);
+		if ([order isEqual:@"racing"]) return TsumugiCheckRacers(mode.integerValue, racers);
 
 		void *image = dlopen(app.fileSystemRepresentation, RTLD_NOW);
 		int (*runChecks)(NSString *, BOOL, BOOL *, Class (*)(Class)) = (int (*)(NSString *, BOOL, BOOL *, Class (*)(Class)))dlsym(image, "TsumugiRunChecks");

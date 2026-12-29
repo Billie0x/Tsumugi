@@ -8,8 +8,15 @@ static BOOL (^TsumugiLoad)(void);
 static const TsumugiHeader *TsumugiSystem;
 static CFMutableSetRef TsumugiSystemClasses;
 static CFMutableDictionaryRef TsumugiWatched;
-static CFMutableDictionaryRef TsumugiStandIns;
 static os_unfair_lock TsumugiWatchedLock = OS_UNFAIR_LOCK_INIT;
+
+// The second table holds the apps' classes that were given a stand-in, with the iOS class each of them extends.
+// Never call the runtime or dyld with this lock: dyld runs TsumugiWatchAdded while it holds one of its own.
+static CFMutableDictionaryRef TsumugiStandIns;
+static CFMutableDictionaryRef TsumugiExtended;
+static BOOL TsumugiExtendedClosed;
+static os_unfair_lock TsumugiStandInsLock = OS_UNFAIR_LOCK_INIT;
+
 static pthread_mutex_t TsumugiLoadLock = PTHREAD_MUTEX_INITIALIZER;
 static _Thread_local BOOL TsumugiWorking;
 static BOOL TsumugiStarting;
@@ -76,6 +83,27 @@ static void TsumugiPairStandIn(const void *class, const void *standIn, void *con
 	TsumugiPairClass((Class)standIn, TsumugiCurrentClass((Class) class));
 }
 
+static void TsumugiMoveExtended(const void *key, const void *value, void *context) {
+	Class class = (Class)key;
+	Class superclass = (Class)value;
+	Class current = TsumugiCurrentClass(superclass);
+	if (current == superclass || class_getSuperclass(class) == current) return;
+
+	class_respondsToSelector(class, @selector(self));
+	TsumugiMoveSubclass(class, current);
+}
+
+// A library that another thread loads during the switch can get stand-ins that weren't paired. From here on TsumugiClasses.m sees every new library itself.
+static void TsumugiMoveLeftBehind(void) {
+	os_unfair_lock_lock(&TsumugiStandInsLock);
+	TsumugiExtendedClosed = YES;
+	CFDictionaryRef extended = CFDictionaryCreateCopy(NULL, TsumugiExtended);
+	os_unfair_lock_unlock(&TsumugiStandInsLock);
+
+	CFDictionaryApplyFunction(extended, TsumugiMoveExtended, NULL);
+	CFRelease(extended);
+}
+
 static void TsumugiUse(Class class) {
 	if (TsumugiFinished || TsumugiWorking) return;
 
@@ -88,8 +116,14 @@ static void TsumugiUse(Class class) {
 			TsumugiSwitched = TsumugiLoad();
 
 			if (TsumugiSwitched) {
-				CFDictionaryApplyFunction(TsumugiStandIns, TsumugiPairStandIn, NULL);
+				os_unfair_lock_lock(&TsumugiStandInsLock);
+				CFDictionaryRef standIns = CFDictionaryCreateCopy(NULL, TsumugiStandIns);
+				os_unfair_lock_unlock(&TsumugiStandInsLock);
+				CFDictionaryApplyFunction(standIns, TsumugiPairStandIn, NULL);
+				CFRelease(standIns);
+
 				TsumugiSwitchLoadedImages(nil);
+				TsumugiMoveLeftBehind();
 
 				os_unfair_lock_lock(&TsumugiWatchedLock);
 				CFDictionaryRef watched = CFDictionaryCreateCopy(NULL, TsumugiWatched);
@@ -133,8 +167,9 @@ static void TsumugiWatch(Class class) {
 	IMP original = method_getImplementation(class_getInstanceMethod(metaclass, @selector(initialize)));
 	if (original == (IMP)TsumugiInitialize) original = method_getImplementation(class_getClassMethod(NSObject.class, @selector(initialize)));
 
+	// If another thread was faster, "original" may already be the replacement, so the first one stays.
 	os_unfair_lock_lock(&TsumugiWatchedLock);
-	CFDictionarySetValue(TsumugiWatched, class, (void *)original);
+	CFDictionaryAddValue(TsumugiWatched, class, (void *)original);
 	os_unfair_lock_unlock(&TsumugiWatchedLock);
 
 	class_replaceMethod(metaclass, @selector(initialize), (IMP)TsumugiInitialize, "v@:");
@@ -142,18 +177,42 @@ static void TsumugiWatch(Class class) {
 
 // Extends iOS's class with enough room for ours, because a class can't be laid out again once it's in use.
 static Class TsumugiStandIn(Class class) {
+	os_unfair_lock_lock(&TsumugiStandInsLock);
 	Class standIn = (Class)CFDictionaryGetValue(TsumugiStandIns, class);
+	os_unfair_lock_unlock(&TsumugiStandInsLock);
 	if (standIn) return standIn;
 
 	TsumugiWatch(class);
-	standIn = objc_allocateClassPair(class, [@"Tsumugi_" stringByAppendingString:@(class_getName(class))].UTF8String, 0);
-	if (!standIn) return Nil;
+	const char *name = [@"Tsumugi_" stringByAppendingString:@(class_getName(class))].UTF8String;
+	standIn = objc_allocateClassPair(class, name, 0);
+	if (standIn) {
+		class_addIvar(standIn, "_room", TSUMUGI_ROOM, 3, @encode(char[TSUMUGI_ROOM]));
+		objc_registerClassPair(standIn);
+	} else {
+		standIn = objc_lookUpClass(name);
+		if (!standIn) return Nil;
+	}
 
-	class_addIvar(standIn, "_room", TSUMUGI_ROOM, 3, @encode(char[TSUMUGI_ROOM]));
-	objc_registerClassPair(standIn);
-	CFDictionarySetValue(TsumugiStandIns, class, standIn);
+	// Two threads can make one for the same class. Both use the first.
+	os_unfair_lock_lock(&TsumugiStandInsLock);
+	CFDictionaryAddValue(TsumugiStandIns, class, standIn);
+	standIn = (Class)CFDictionaryGetValue(TsumugiStandIns, class);
+	os_unfair_lock_unlock(&TsumugiStandInsLock);
 
 	return standIn;
+}
+
+static void TsumugiExtendStandIn(struct TsumugiClass *class, Class superclass, Class standIn) {
+	struct TsumugiClass *metaclass = (void *)object_getClass((Class)(void *)class);
+	Class standInMetaclass = object_getClass(standIn);
+
+	os_unfair_lock_lock(&TsumugiStandInsLock);
+	if (!TsumugiExtendedClosed) {
+		CFDictionarySetValue(TsumugiExtended, class, superclass);
+		TsumugiSetSuperclass(class, standIn);
+		TsumugiSetSuperclass(metaclass, standInMetaclass);
+	}
+	os_unfair_lock_unlock(&TsumugiStandInsLock);
 }
 
 static BOOL TsumugiExtendsSystem(struct TsumugiClass *class) {
@@ -177,10 +236,7 @@ static void TsumugiWatchSubclasses(const TsumugiHeader *header) {
 
 		Class superclass = (Class)TsumugiStrip(class->superclass);
 		Class standIn = CFSetContainsValue(TsumugiSystemClasses, superclass) ? TsumugiStandIn(superclass) : Nil;
-		if (!standIn) continue;
-
-		TsumugiSetSuperclass(class, standIn);
-		TsumugiSetSuperclass(metaclass, object_getClass(standIn));
+		if (standIn) TsumugiExtendStandIn(class, superclass, standIn);
 	}
 }
 
@@ -289,6 +345,7 @@ void TsumugiWaitForFirstUse(NSString *framework, BOOL (^load)(void)) {
 	TsumugiLoad = [load copy];
 	TsumugiWatched = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
 	TsumugiStandIns = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
+	TsumugiExtended = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
 
 	TsumugiSystem = TsumugiFindImage(framework.UTF8String);
 	if (TsumugiSystem) TsumugiWatchLoadedImages();

@@ -24,6 +24,9 @@ BOOL TsumugiIsRealized(struct TsumugiClass *class);
 BOOL TsumugiIsInitialized(Class class);
 void TsumugiSetSuperclass(struct TsumugiClass *class, void *superclass);
 
+// For a class that is already laid out and has room for the new parent.
+void TsumugiMoveSubclass(Class class, Class superclass);
+
 BOOL TsumugiPrepareClasses(const char *directory, NSArray<NSString *> *frameworks);
 Class TsumugiCurrentClass(Class class);
 void TsumugiPairClass(Class class, Class replacement);
