@@ -25,7 +25,7 @@ It runs on iOS 14.0 through 17.6, on rootful, rootless and roothide jailbreaks. 
 - Works in Safari, in the Safari pages that apps open, and in the web views of apps you installed.
 - Adds what newer pages rely on, such as container queries, popovers, CSS nesting, subgrid, dialogs and `:has()`.
 - Tells websites they are talking to the Safari from iOS 17.7, so they send pages made for it. Apps that set their own user agent keep it.
-- Leaves an app alone until it first opens a web view.
+- Loads its WebKit into an app only when the app first opens a web view.
 - Leaves app extensions, Apple's other apps and your package manager on iOS's own WebKit.
 - Keeps the JavaScript JIT off, because attackers use it more than any other part of WebKit. You can turn it on in the settings.
 - Fixes 58 known bugs outside the JavaScript engine that iOS 17.7 never got fixes for. [Security](docs/security.md) says what is still open.
@@ -69,10 +69,10 @@ Thanks to everyone who translates Tsumugi:
 
 Tsumugi's own code is open source under the [GNU GPLv3 license](LICENSE). The packages also hold Apple's libraries, which that license doesn't cover. [Third-party software](docs/third-party.md) lists them.
 
+Tsumugi is not made or endorsed by Apple. WebKit and its logo belong to Apple.
+
 You can read [how Tsumugi works](docs/how-it-works.md) or [build it yourself](docs/building.md). Pull requests are welcome, and so are [issue reports](https://github.com/waruhachi/Tsumugi/issues). Crash logs hold details about your device, so look through one before you post it.
 
-## Support development
+## Download
 
-Tsumugi is free on [GitHub](https://github.com/waruhachi/Tsumugi/releases).
-
-Tsumugi is not made or endorsed by Apple. WebKit and its logo belong to Apple.
+Tsumugi is free. Once a version is released, you can download it from [GitHub](https://github.com/waruhachi/Tsumugi/releases).

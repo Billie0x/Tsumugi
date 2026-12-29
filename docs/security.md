@@ -37,4 +37,6 @@ Rules reduce how many websites can reach the JIT. They don't seal websites off f
 
 ## Who can change the settings
 
-Only root and the Settings app can. A web page or another app can't turn the JIT on.
+The settings file belongs to root, so a web page or an app in iOS's sandbox can't turn the JIT on. The tool that writes the file only answers root and the Settings app.
+
+A tweak that runs in the Settings app can use that tool, and a program outside the sandbox can pass as the Settings app. They can only save settings that the page also offers. Programs like that can already do far more on a jailbroken device.
