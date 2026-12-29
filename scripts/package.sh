@@ -16,7 +16,7 @@ if [ $variant = release ]; then
 fi
 
 build() {
-    local scheme=$1 copy=$work/$1 log=build/package-$1-$variant.log final= deb blocks files own name
+    local scheme=$1 copy=$work/$1 log=build/package-$1-$variant.log final= deb blocks files own name engine
     [ $variant = release ] && final=FINALPACKAGE=1
     mkdir -p "$copy/build"
     cp -Rc Makefile Tweak Helper Shared Support SettingsTool CheckTool Preferences layout "$copy/"
@@ -47,11 +47,15 @@ build() {
     [ "$(find "$files" -path '*lib/tsumugi/14/*.dylib' | wc -l)" -eq 11 ] && [ "$(find "$files" -path '*lib/tsumugi/16/*.dylib' | wc -l)" -eq 10 ] || { echo "$scheme: libraries missing"; return 1; }
     dpkg-deb -c "$deb" | /usr/bin/grep -qE '^-rwsr-xr-x root/(wheel|root) .*tsumugi-settings$' || { echo "$scheme: tsumugi-settings can't save"; return 1; }
 
+    # Apple's libraries lose this entry when they are taken out of the shared cache.
+    engine="Apple's JavaScript engine"
+    ! otool -l "$(find "$files" -path '*lib/tsumugi/16/TsumugiJavaScriptCore.dylib')" | /usr/bin/grep SOURCE_VERSION > /dev/null || engine="own JavaScript engine"
+
     # dpkg sorts 1.0.0~rc.1 before 1.0.0, but GitHub changes a ~ in the name of an uploaded file.
     name=$(basename "$deb" | tr '~' -)
     mv "$deb" "packages/$name"
     rm -rf "$copy" "$files"
-    echo "$scheme: packages/$name $(du -h "packages/$name" | cut -f1)"
+    echo "$scheme: packages/$name $(du -h "packages/$name" | cut -f1), $engine"
 }
 
 status=0

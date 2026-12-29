@@ -1,7 +1,10 @@
 #!/bin/bash
-# usage: libraries.sh [support|join]   converts iOS 17's WebKit into build/universal/14 (for iOS 14 and 15) and build/universal/16 (for iOS 16 and 17), for both chip types, and adds the later fixes; "support" only rebuilds our own libraries, "join" only signs and joins
+# usage: libraries.sh [support|join]   converts iOS 17's WebKit into build/universal/14 (for iOS 14 and 15) and build/universal/16 (for iOS 16 and 17), for both chip types, adds the later fixes and builds the JavaScript engine; "support" only rebuilds our own libraries, "join" only links the engine again, signs and joins
+# ENGINE=apple takes Apple's JavaScript engine instead. To change between the two, "join" is enough.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+engine=${ENGINE:-own}
+[ "$engine" = own ] || [ "$engine" = apple ] || { echo "ENGINE is own or apple"; exit 2; }
 [ "${1:-}" = join ] || scripts/support.sh
 
 convert() {
@@ -20,8 +23,13 @@ if [ -z "${1:-}" ]; then
     scripts/fixes/build.sh
 fi
 
+steps=()
+[ -z "${1:-}" ] || steps=(link check)
+[ "$engine" = apple ] || scripts/engine/build.sh ${steps[@]+"${steps[@]}"}
+
 join() {
     local system=$1 name=$2 folder=build/libraries/$1
+    [ "$name-$engine" != TsumugiJavaScriptCore-own ] || folder=build/engine/libraries/$system
     codesign -f -s - $folder/$name.arm64.dylib $folder/$name.arm64e.dylib 2>/dev/null
     lipo -create $folder/$name.arm64.dylib $folder/$name.arm64e.dylib -output build/universal/$system/$name.dylib
 }
@@ -38,3 +46,4 @@ for file in build/universal/*/*.dylib; do
     ! otool -l "$file" | /usr/bin/grep -q "sectname __swift5_" || { echo "$file still shows its Swift records"; exit 1; }
 done
 ls build/universal/*
+echo "JavaScript engine: $engine"
