@@ -74,6 +74,9 @@ static BOOL TsumugiSave(NSDictionary<NSString *, id> *settings) {
 
 	int file = data ? mkstemp(temporary) : -1;
 	BOOL saved = file >= 0 && write(file, data.bytes, data.length) == (ssize_t)data.length && !fchown(file, 0, 0) && !fchmod(file, 0644);
+
+	// Without this, a forced restart right after the rename can leave an empty file.
+	saved = saved && !fsync(file);
 	if (file >= 0) close(file);
 
 	saved = saved && !rename(temporary, path.fileSystemRepresentation);
