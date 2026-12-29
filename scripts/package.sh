@@ -1,5 +1,5 @@
 #!/bin/bash
-# usage: [VARIANT=debug] [COMPRESSION=gzip THEOS_PLATFORM_DEB_COMPRESSION_LEVEL=1] package.sh [rootful|rootless|roothide]...   builds packages into packages/, all three unless named, and checks each one. Needs build/universal from libraries.sh.
+# usage: [VARIANT=debug] [COMPRESSION=gzip THEOS_PLATFORM_DEB_COMPRESSION_LEVEL=1] package.sh [rootful|rootless|roothide]...   builds packages into packages/, all three unless named, and checks each one. A release runs the tests that need no device first. Needs build/universal from libraries.sh.
 # Theos keeps every scheme's objects in one folder, so each is built in a copy of its own.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -8,6 +8,12 @@ root=$PWD variant=${VARIANT:-release}
 work=$(mktemp -d "$root/build/package.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir -p packages
+
+if [ $variant = release ]; then
+    for test in rules first-use; do
+        scripts/test-$test.sh > "build/test-$test.log" 2>&1 || { echo "test-$test.sh failed"; tail -20 "build/test-$test.log"; exit 1; }
+    done
+fi
 
 build() {
     local scheme=$1 copy=$work/$1 log=build/package-$1-$variant.log final= deb files own name

@@ -7,9 +7,24 @@ on:
     push:
         branches:
             - main
+    pull_request:
 
-# Apple's libraries aren't in the repository, so this checks that Tsumugi's own code compiles and makes no package.
+# Apple's libraries aren't in the repository, so this runs the tests that need no device, checks that Tsumugi's own code compiles and makes no package.
 jobs:
+    test:
+        runs-on: macos-latest
+        timeout-minutes: 15
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  persist-credentials: false
+
+            - name: Check the rules and settings
+              run: scripts/test-rules.sh
+
+            - name: Check the switching code
+              run: scripts/test-first-use.sh
+
     build:
         runs-on: macos-latest
         strategy:
@@ -23,10 +38,12 @@ jobs:
                     - scheme: roothide
                       scheme_arg: "THEOS_PACKAGE_SCHEME=roothide"
         steps:
-            - uses: actions/checkout@v7
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  persist-credentials: false
 
             - name: Set up Theos
-              uses: waruhachi/theos-action@v2.6.3
+              uses: waruhachi/theos-action@97afc8c6c361c8b379ee64f42c8a0e41d725ce37 # v2.6.3
               with:
                   theos-src: "waruhachi/theos"
                   theos-branch: "main"
