@@ -1,0 +1,149 @@
+name: Build Test Parts
+
+# Compiles what comes from public source: Tsumugi's own code, the JavaScript engine and the later fixes. None of Apple's libraries are used or uploaded here, so the results aren't packages yet.
+on:
+    workflow_dispatch:
+    push:
+        branches:
+            - fix/ios17-roothide
+        paths:
+            - .github/workflows/test-parts.yml
+
+permissions:
+    contents: read
+
+env:
+    DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+
+jobs:
+    own:
+        runs-on: macos-26
+        timeout-minutes: 60
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  persist-credentials: false
+
+            - name: Set up Theos
+              uses: waruhachi/theos-action@97afc8c6c361c8b379ee64f42c8a0e41d725ce37 # v2.6.3
+              with:
+                  theos-src: "waruhachi/theos"
+                  theos-branch: "main"
+                  sdks-src: "waruhachi/sdks"
+                  sdks-branch: "main"
+
+            - name: Compile ANGLE's shaders for iOS 14
+              run: |
+                  xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+                  git clone --quiet --depth 1 --filter=blob:none --no-checkout --branch WebKit-7618.3.11.10.5 https://github.com/WebKit/WebKit.git "$RUNNER_TEMP/webkit"
+                  cd "$RUNNER_TEMP/webkit"
+                  git sparse-checkout set --no-cone /Source/ThirdParty/ANGLE/src/ /Source/ThirdParty/ANGLE/include/
+                  git checkout --quiet
+                  cd Source/ThirdParty/ANGLE/src/libANGLE/renderer/metal/shaders
+                  mkdir -p "$GITHUB_WORKSPACE/Inputs/shaders"
+                  xcrun -sdk iphoneos metal -std=ios-metal2.3 -mios-version-min=14.0 -I"$RUNNER_TEMP/webkit/Source/ThirdParty/ANGLE/src" mtl_internal_shaders_autogen.metal -o "$GITHUB_WORKSPACE/Inputs/shaders/angle.metallib"
+
+            - name: Build the support libraries
+              run: scripts/support.sh
+
+            - name: Package Tsumugi's own code
+              run: |
+                  for scheme in rootless roothide; do
+                      copy=$RUNNER_TEMP/$scheme
+                      mkdir "$copy"
+                      cp -R Makefile Tweak Helper Shared SettingsTool CheckTool Preferences layout "$copy/"
+                      # Support only holds the converted libraries, which aren't here.
+                      sed -i '' 's/ Support / /' "$copy/Makefile"
+                      make -C "$copy" package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=$scheme
+                      mkdir -p "parts/$scheme"
+                      cp "$copy"/packages/*.deb "parts/$scheme/own.deb"
+                  done
+                  cp -R build/support build/libraries Inputs/shaders parts/
+
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: own
+                  path: parts
+                  retention-days: 5
+
+    fixes:
+        runs-on: macos-26
+        timeout-minutes: 330
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  persist-credentials: false
+
+            - name: Compile the fixed functions
+              run: scripts/fixes/build.sh source headers compile
+
+            - name: Collect
+              if: always()
+              run: |
+                  mkdir -p parts
+                  tar -C build/fixes -czf parts/objects.tar.gz objects || true
+                  cp -R build/fixes/logs parts/ || true
+
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: fixes
+                  path: parts
+                  retention-days: 5
+
+    engine:
+        runs-on: macos-26
+        timeout-minutes: 350
+        strategy:
+            fail-fast: false
+            matrix:
+                chip: [arm64, arm64e]
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  persist-credentials: false
+
+            - name: Build for one chip type
+              run: |
+                  # Each job does one chip type, so the script's loops only get that one.
+                  sed -i '' 's/for chip in arm64 arm64e; do/for chip in ${{ matrix.chip }}; do/' scripts/engine/build.sh
+                  CORES=$(sysctl -n hw.ncpu) scripts/engine/build.sh source compile
+
+            - name: Link for iOS 16 and 17
+              run: |
+                  chip=${{ matrix.chip }} work=$PWD/build/engine sdk=$(xcrun -sdk iphoneos --show-sdk-path)
+                  # Stand-ins with only the names. The package has the real libraries.
+                  mkdir stubs
+                  sed "s|/System/Library/Frameworks/BrowserEngineCore.framework/BrowserEngineCore|@loader_path/TsumugiBrowserEngineCore.dylib|" "$sdk/System/Library/Frameworks/BrowserEngineCore.framework/BrowserEngineCore.tbd" > stubs/BrowserEngineCore.tbd
+                  grep -q '@loader_path/TsumugiBrowserEngineCore.dylib' stubs/BrowserEngineCore.tbd
+                  cat > stubs/support.c <<'EOF'
+                  void TsumugiOpenLibrary(void) {}
+                  void TsumugiFindSymbol(void) {}
+                  void TsumugiFindClass(void) {}
+                  void TsumugiProgramSDKAtLeast(void) {}
+                  void TsumugiThreadKeyInit(void) {}
+                  EOF
+                  xcrun -sdk iphoneos clang -target $chip-apple-ios16.0 -dynamiclib stubs/support.c -install_name @loader_path/TsumugiSupport.dylib -o stubs/Support.dylib
+
+                  mkdir parts
+                  xcrun -sdk iphoneos clang++ -target "$chip-apple-ios16.0" -dynamiclib -O3 -flto=thin -stdlib=libc++ -fobjc-link-runtime \
+                      -filelist "$work/$chip/JavaScriptCore.build/Release-iphoneos/JavaScriptCore.build/Objects-normal/$chip/JavaScriptCore.LinkFileList" "$work/exceptions/MachExceptionsServer.$chip.o" \
+                      -Wl,-force_load,"$work/$chip/Release-iphoneos/libJavaScriptCore.a" -Wl,-force_load,"$work/$chip/Release-iphoneos/libWTF.a" -Wl,-force_load,"$work/$chip/Release-iphoneos/libbmalloc.a" -Wl,-load_hidden,"$work/$chip/Release-iphoneos/libpas.a" \
+                      scripts/engine/sources/TsumugiPortReferences.S stubs/Support.dylib stubs/BrowserEngineCore.tbd $([ $chip = arm64 ] || echo -mno-outline) \
+                      -licucore -framework Security -Wl,-unexported_symbols_list,"$work/source/Source/JavaScriptCore/unexported-libc++.txt" \
+                      -Wl,-dead_strip -Wl,-no_inits -Wl,-source_version,618.3.11.13.3 \
+                      -install_name @loader_path/TsumugiJavaScriptCore.dylib -compatibility_version 1 -current_version 1 -o full.dylib
+                  xcrun strip -Sx full.dylib -o parts/TsumugiJavaScriptCore.$chip.dylib
+                  xcrun dyld_info -imports parts/TsumugiJavaScriptCore.$chip.dylib > parts/imports.$chip.txt
+                  xcrun dyld_info -exports parts/TsumugiJavaScriptCore.$chip.dylib > parts/exports.$chip.txt
+
+            - name: Collect the logs
+              if: always()
+              run: mkdir -p parts && cp -R build/engine/logs parts/ || true
+
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: engine-${{ matrix.chip }}
+                  path: parts
+                  retention-days: 5
