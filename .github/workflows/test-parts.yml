@@ -17,6 +17,7 @@ env:
 
 jobs:
     own:
+        if: github.event_name == 'workflow_dispatch'
         runs-on: macos-26-intel
         timeout-minutes: 60
         steps:
@@ -67,10 +68,18 @@ jobs:
                   retention-days: 5
 
     fixes:
-        # The lists in scripts/fixes/functions fit this version of Xcode.
-        runs-on: xcode-27
+        # The lists in scripts/fixes/functions fit Xcode 27.1. The other one is there in case no Mac with it is free.
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - image: xcode-27
+                      xcode: Xcode_27.1
+                    - image: macos-26-intel
+                      xcode: Xcode_26.6
+        runs-on: ${{ matrix.image }}
         env:
-            DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+            DEVELOPER_DIR: /Applications/${{ matrix.xcode }}.app/Contents/Developer
         timeout-minutes: 330
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -90,11 +99,12 @@ jobs:
             - uses: actions/upload-artifact@v4
               if: always()
               with:
-                  name: fixes
+                  name: fixes-${{ matrix.xcode }}
                   path: parts
                   retention-days: 5
 
     engine:
+        if: github.event_name == 'workflow_dispatch'
         runs-on: macos-26-intel
         timeout-minutes: 350
         strategy:
