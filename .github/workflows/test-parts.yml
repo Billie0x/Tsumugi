@@ -17,7 +17,7 @@ env:
 
 jobs:
     own:
-        runs-on: macos-26
+        runs-on: macos-26-intel
         timeout-minutes: 60
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -67,7 +67,10 @@ jobs:
                   retention-days: 5
 
     fixes:
-        runs-on: macos-26
+        # The lists in scripts/fixes/functions fit this version of Xcode.
+        runs-on: xcode-27
+        env:
+            DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
         timeout-minutes: 330
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -92,7 +95,7 @@ jobs:
                   retention-days: 5
 
     engine:
-        runs-on: macos-26
+        runs-on: macos-26-intel
         timeout-minutes: 350
         strategy:
             fail-fast: false
