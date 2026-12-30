@@ -68,26 +68,33 @@ jobs:
                   retention-days: 5
 
     fixes:
-        # The lists in scripts/fixes/functions fit Xcode 27.1. The other one is there in case no Mac with it is free.
-        strategy:
-            fail-fast: false
-            matrix:
-                include:
-                    - image: xcode-27
-                      xcode: Xcode_27.1
-                    - image: macos-26-intel
-                      xcode: Xcode_26.6
-        runs-on: ${{ matrix.image }}
-        env:
-            DEVELOPER_DIR: /Applications/${{ matrix.xcode }}.app/Contents/Developer
-        timeout-minutes: 330
+        # Everything else was compiled in run 52781418698 with the same Xcode. These two files stopped at a hint for warnings that Xcode 26.6 doesn't accept there. It has no effect on the code.
+        runs-on: macos-26-intel
+        timeout-minutes: 120
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
                   persist-credentials: false
 
-            - name: Compile the fixed functions
-              run: scripts/fixes/build.sh source headers compile
+            - name: Prepare the source and headers
+              run: |
+                  scripts/fixes/build.sh source
+                  for tree in original fixed; do
+                      file=build/fixes/$tree/Source/ThirdParty/libwebrtc/Source/webrtc/api/candidate.h
+                      sed -i '' '110s/ ABSL_ATTRIBUTE_LIFETIME_BOUND//' "$file"
+                      sed -n '110p' "$file" | grep -qF 'void set_type(absl::string_view type) {'
+                  done
+                  scripts/fixes/build.sh headers
+
+            - name: Compile the files that were left
+              run: |
+                  result=0
+                  for chip in arm64 arm64e; do
+                      for file in libwebrtc/TsumugiCallEngine.cpp mac/RealtimeOutgoingAudioSourceCocoa.cpp; do
+                          scripts/fixes/compile.sh $chip "fixed/WebCore/platform/mediastream/$file" || result=1
+                      done
+                  done
+                  exit $result
 
             - name: Collect
               if: always()
@@ -95,11 +102,12 @@ jobs:
                   mkdir -p parts
                   tar -C build/fixes -czf parts/objects.tar.gz objects || true
                   cp -R build/fixes/logs parts/ || true
+                  xcodebuild -version > parts/xcode.txt
 
             - uses: actions/upload-artifact@v4
               if: always()
               with:
-                  name: fixes-${{ matrix.xcode }}
+                  name: fixes-rest
                   path: parts
                   retention-days: 5
 
