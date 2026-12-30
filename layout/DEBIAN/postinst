@@ -8,9 +8,20 @@ for root in "" /var/jb; do
 	rm -f "$blocked"
 
 	system=$(dpkg-query -W -f '${Version}' firmware 2>/dev/null)
-	if dpkg --compare-versions "$system" ge 17 && ! "$check" 2>/dev/null; then
-		: > "$blocked"
-		echo "This jailbreak doesn't let tweaks change the part of WebKit that draws pages on iOS 17, so Tsumugi stays off."
+	if dpkg --compare-versions "$system" ge 17; then
+		reason=
+		# RootHide's Bootstrap only loads tweaks into apps, not into WebKit's own processes. The check can't see that, because the files themselves load fine.
+		if [ -e "$root/basebin/bootstrap.dylib" ] && [ ! -e "$root/.installed_dopamine" ]; then
+			reason="RootHide Bootstrap doesn't load tweaks into WebKit's processes. RootHide Dopamine 3 does."
+		else
+			reason=$("$check" 2>&1) && reason= || reason=${reason:-"tsumugi-check failed without a message."}
+		fi
+
+		if [ -n "$reason" ]; then
+			echo "$reason" > "$blocked"
+			echo "This jailbreak doesn't let tweaks change the part of WebKit that draws pages on iOS 17, so Tsumugi stays off."
+			echo "Reason: $reason"
+		fi
 	fi
 
 	# Each set of libraries takes about 220 MB, and only one fits this iOS version.
