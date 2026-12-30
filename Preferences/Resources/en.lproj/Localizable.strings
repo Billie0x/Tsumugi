@@ -14,7 +14,7 @@
 "enable.not_needed" = "Your iOS version already has this WebKit or a newer one, so Tsumugi isn't doing anything.";
 
 /* Shown under the first switch on iOS 17 with a jailbreak that can't load tweaks into a part of WebKit that Tsumugi needs. */
-"enable.blocked" = "Tsumugi is off because your jailbreak can't load tweaks into the part of WebKit that draws pages on iOS 17.";
+"enable.blocked" = "Your jailbreak can't load tweaks into the part of WebKit that draws pages on iOS 17, so Tsumugi keeps iOS's own WebKit and only adds functions that newer websites need. The settings below do nothing.";
 
 /* Header for settings that change how easily a website can attack the device. */
 "security.title" = "Security";
