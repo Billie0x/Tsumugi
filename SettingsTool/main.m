@@ -20,12 +20,22 @@ static BOOL TsumugiIsSettingsApp(const char *path) {
 	return NO;
 }
 
+// RootHide can trace a process while it starts. Its parent is then the tracer, and the kernel keeps the real one apart.
+static pid_t TsumugiParent(void) {
+	int name[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
+	struct kinfo_proc info = {0};
+	size_t size = sizeof info;
+	if (!sysctl(name, sizeof name / sizeof *name, &info, &size, NULL, 0) && size == sizeof info && info.kp_proc.p_flag & P_TRACED) return info.kp_proc.p_oppid;
+
+	return getppid();
+}
+
 // This runs as root for whoever starts it, so only the Settings app and root itself get an answer.
 static BOOL TsumugiIsAllowed(void) {
 	if (getuid() == 0) return YES;
 
 	char path[4096] = {0};
-	return proc_pidpath(getppid(), path, sizeof path) > 0 && TsumugiIsSettingsApp(path);
+	return proc_pidpath(TsumugiParent(), path, sizeof path) > 0 && TsumugiIsSettingsApp(path);
 }
 
 // Some jailbreaks don't start this tool as root. It may ask for that itself, so it starts once more and passes its input on.
