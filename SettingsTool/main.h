@@ -7,6 +7,7 @@
 #import <stdio.h>
 #import <stdlib.h>
 #import <sys/stat.h>
+#import <sys/sysctl.h>
 #import <sys/wait.h>
 #import <unistd.h>
 
