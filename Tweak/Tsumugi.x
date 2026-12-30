@@ -32,7 +32,11 @@ static BOOL TsumugiIsInstalledApp(void) {
 	@autoreleasepool {
 		BOOL safari = TsumugiIsSafari();
 		if (!safari && !TsumugiIsInstalledApp()) return;
-		if (!TsumugiIsNeeded() || TsumugiIsBlocked() || !TsumugiHasLibraries() || !TsumugiIsEnabled()) return;
+		if (!TsumugiIsNeeded() || !TsumugiIsEnabled()) return;
+		if (TsumugiIsBlocked() || !TsumugiHasLibraries()) {
+			TsumugiStartFallback();
+			return;
+		}
 
 		TsumugiReportPrepare();
 		TsumugiReport(@"start");
@@ -47,6 +51,8 @@ static BOOL TsumugiIsInstalledApp(void) {
 			if (switched) {
 				TsumugiPrepareSystemMainThread();
 				TsumugiShowFullScreenVideo();
+			} else {
+				TsumugiStartFallback();
 			}
 		} else {
 			TsumugiSwitchOnFirstUse(TsumugiLibraryFolder(), TSUMUGI_WEBKIT, ^{
