@@ -1,6 +1,6 @@
 name: Share Test Parts
 
-# Puts the results of "Build Test Parts" into a pre-release for a short time, so they can be downloaded without signing in. They are compiled from public source and hold none of Apple's libraries.
+# Puts the result of "Build Test Parts" into a pre-release for a short time, so it can be downloaded without signing in. It is compiled from public source and holds none of Apple's libraries.
 on:
     push:
         branches:
@@ -15,26 +15,19 @@ permissions:
 jobs:
     share:
         runs-on: ubuntu-latest
-        timeout-minutes: 180
+        timeout-minutes: 240
         env:
             GH_TOKEN: ${{ github.token }}
             GH_REPO: ${{ github.repository }}
             TAG: test-parts-temporary
         steps:
-            - name: Share the finished parts
+            - name: Share Tsumugi's own code when it is built
               run: |
-                  gh api "repos/$GH_REPO/actions/artifacts/18252508668/zip" > engine-arm64e.zip
-                  gh api "repos/$GH_REPO/actions/artifacts/18257787750/zip" > fixes-Xcode_26.6.zip
-                  sha256sum -c <<'EOF'
-                  32fd4018d861fe7005cda756704571b807dc3c605ce38761d2dbfc48d58626f7  engine-arm64e.zip
-                  fae6ced7c1128dd3fd8c1b8bbe885f6aef74a9b18490485aa6f0accf12282b9b  fixes-Xcode_26.6.zip
-                  EOF
-                  gh release create "$TAG" --prerelease --target "$GITHUB_SHA" --title "Temporary build parts" --notes "Parts of a test build, compiled from public source. Not a package, and nothing to install. This will be deleted soon." engine-arm64e.zip fixes-Xcode_26.6.zip
-
-            - name: Add the last part when it is ready
-              run: |
-                  run=52798039060
-                  while [ "$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .status)" != completed ]; do sleep 60; done
-                  id=$(gh api "repos/$GH_REPO/actions/runs/$run/artifacts" --jq '.artifacts[] | select(.name == "fixes-rest") | .id')
-                  gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > fixes-rest.zip
-                  gh release upload "$TAG" fixes-rest.zip
+                  run=52810080253
+                  while [ "$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .status)" != completed ]; do sleep 30; done
+                  [ "$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .conclusion)" = success ]
+                  gh api "repos/$GH_REPO/actions/runs/$run/artifacts" --jq '.artifacts[] | select(.name == "own") | "\(.id) \(.digest)"' > own.txt
+                  read -r id digest < own.txt
+                  gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > own.zip
+                  echo "${digest#sha256:}  own.zip" | sha256sum -c
+                  gh release create "$TAG" --prerelease --target "$GITHUB_SHA" --title "Temporary build parts" --notes "Part of a test build, compiled from public source. Not a package, and nothing to install. This will be deleted soon." own.zip
