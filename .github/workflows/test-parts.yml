@@ -17,7 +17,6 @@ env:
 
 jobs:
     own:
-        if: github.event_name == 'workflow_dispatch'
         runs-on: macos-26-intel
         timeout-minutes: 60
         steps:
@@ -69,6 +68,7 @@ jobs:
 
     fixes:
         # Everything else was compiled in run 52781418698 with the same Xcode. These two files stopped at a hint for warnings that Xcode 26.6 doesn't accept there. It has no effect on the code.
+        if: github.event_name == 'workflow_dispatch'
         runs-on: macos-26-intel
         timeout-minutes: 120
         steps:
