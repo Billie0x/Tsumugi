@@ -1,5 +1,5 @@
 #!/bin/sh
-# iOS 17 needs a part of WebKit that some jailbreaks can't change. Tsumugi stays off while this file exists.
+# iOS 17 needs a part of WebKit that some jailbreaks can't change. While this file exists, Tsumugi keeps iOS's own WebKit and only adds a few functions to its pages.
 for root in "" /var/jb; do
 	check="$root/usr/libexec/tsumugi-check"
 	[ -x "$check" ] || continue
@@ -19,7 +19,7 @@ for root in "" /var/jb; do
 
 		if [ -n "$reason" ]; then
 			echo "$reason" > "$blocked"
-			echo "This jailbreak doesn't let tweaks change the part of WebKit that draws pages on iOS 17, so Tsumugi stays off."
+			echo "This jailbreak doesn't let tweaks change the part of WebKit that draws pages on iOS 17, so Tsumugi keeps iOS's own WebKit and adds functions that newer websites need."
 			echo "Reason: $reason"
 		fi
 	fi
